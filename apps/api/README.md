@@ -27,9 +27,9 @@ openssl rand -base64 48
 openssl rand -base64 32
 ```
 
-Set the first value as `JWT_SECRET`, the second as `SEED_ENCRYPTION_KEY`, and set `DATABASE_SSL=true`. Production also requires a `rediss://` Redis URL and HTTPS-only values in `CORS_ORIGIN`. Configure a PostgreSQL connection URL that uses verified TLS and keep its CA trust chain available to Node.js. Do not expose PostgreSQL or Redis directly to the public internet. The Socket.IO Redis adapter uses the same TLS-protected Redis deployment; protect its pub/sub credentials and network path because the adapter channel is trusted infrastructure, not an end-to-end encrypted client channel.
+Set the first value as `JWT_SECRET`, the second as `SEED_ENCRYPTION_KEY`, and set `DATABASE_SSL=true`. Production also requires a `rediss://` Redis URL and HTTPS-only values in `CORS_ORIGIN`. Configure a PostgreSQL connection URL that uses verified TLS and keep its CA trust chain available to Node.js. Do not append SSL query parameters to `DATABASE_URL`; use `DATABASE_SSL=true` so the application and Drizzle CLI share the same verified-TLS setting. Do not expose PostgreSQL or Redis directly to the public internet. The Socket.IO Redis adapter uses the same TLS-protected Redis deployment; protect its pub/sub credentials and network path because the adapter channel is trusted infrastructure, not an end-to-end encrypted client channel.
 
-The application loads `.env` from `apps/api` first and then the repository root. Existing process variables take precedence. Set an independent `METRICS_TOKEN` of at least 32 characters (for example `openssl rand -base64 48`) to enable `/internal/metrics`; otherwise the endpoint is hidden (404).
+The application loads `.env` from `apps/api` first and then the repository root, independent of the command's working directory. Existing process variables take precedence. The API binds to `127.0.0.1` by default. For testing on a physical phone, set `HOST=0.0.0.0` and set `EXPO_PUBLIC_API_URL` to the development machine's LAN address; allow the API port only on the trusted local network. Set an independent `METRICS_TOKEN` of at least 32 characters (for example `openssl rand -base64 48`) to enable `/internal/metrics`; otherwise the endpoint is hidden (404).
 
 ## HTTP endpoints
 
