@@ -117,7 +117,7 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
       if (input.sessionLimitMinutes !== undefined) {
         for (const session of activeSessions) {
           const requestedExpiry = new Date(
-            session.createdAt.getTime() + sessionLimitMinutes * 60_000
+            current.playSessionStartedAt.getTime() + sessionLimitMinutes * 60_000
           );
           const expiresAt = new Date(Math.min(session.expiresAt.getTime(), requestedExpiry.getTime()));
           if (expiresAt.getTime() <= now.getTime()) {
