@@ -41,6 +41,7 @@ import { encryptServerSeed, decryptServerSeed } from '../security/seed-vault.ts'
 export type CrashPhase = 'BETTING' | 'FLYING' | 'CRASHED';
 
 export interface CrashPublicState {
+  protocolVersion: string;
   roundNumber: number;
   phase: CrashPhase;
   multiplier: number;
@@ -56,6 +57,7 @@ export interface CrashPublicState {
     payoutMinor?: number;
   }>;
   history: Array<{
+    protocolVersion: string;
     roundNumber: number;
     crashPoint: number;
     serverSeed: string;
@@ -107,16 +109,21 @@ const LIVE_CRASH_PROTOCOL = 'SYNAPSE_CRASH_LIVE_V1';
 const SERVER_SEED_PATTERN = /^[0-9a-f]{64}$/;
 const PUBLIC_SALT_PATTERN = /^[0-9a-f]{32}$/;
 
-export function computeLiveCrashCommitmentHash(serverSeed: string, publicSalt: string): string {
+export function computeLiveCrashCommitmentHash(
+  serverSeed: string,
+  publicSalt: string,
+  protocolVersion = LIVE_CRASH_PROTOCOL
+): string {
   if (
+    protocolVersion !== LIVE_CRASH_PROTOCOL ||
     typeof serverSeed !== 'string' ||
     !SERVER_SEED_PATTERN.test(serverSeed) ||
     typeof publicSalt !== 'string' ||
     !PUBLIC_SALT_PATTERN.test(publicSalt)
   ) {
-    throw new TypeError('Live Crash commitment inputs must be canonical hexadecimal values.');
+    throw new TypeError('Live Crash commitment inputs or protocol version are unsupported.');
   }
-  return sha256Hex(LIVE_CRASH_PROTOCOL + ':' + serverSeed + ':' + publicSalt);
+  return sha256Hex(protocolVersion + ':' + serverSeed + ':' + publicSalt);
 }
 
 
@@ -265,7 +272,7 @@ export class CrashGameLoop {
       countdownMs = Math.max(0, BETTING_DURATION_MS - elapsed);
     } else if (round.phase === 'FLYING') {
       const seed = decryptServerSeed(round.serverSeedCiphertext);
-      if (computeLiveCrashCommitmentHash(seed, round.publicSalt) !== round.commitmentHash) {
+      if (computeLiveCrashCommitmentHash(seed, round.publicSalt, round.protocolVersion) !== round.commitmentHash) {
         throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
       }
       const point = computeCrashPoint(seed, round.publicSalt);
@@ -305,6 +312,7 @@ export class CrashGameLoop {
       .limit(MAX_BETS_PER_ROUND);
 
     const historyRows = await db.select({
+      protocolVersion: crashRounds.protocolVersion,
       roundNumber: crashRounds.roundNumber,
       crashPointCents: crashRounds.crashPointCents,
       revealedServerSeed: crashRounds.revealedServerSeed,
@@ -317,6 +325,7 @@ export class CrashGameLoop {
       .limit(12);
 
     const history = historyRows.map((entry) => ({
+      protocolVersion: entry.protocolVersion,
       roundNumber: entry.roundNumber,
       crashPoint: (entry.crashPointCents ?? 100) / 100,
       serverSeed: entry.revealedServerSeed ?? '',
@@ -325,6 +334,7 @@ export class CrashGameLoop {
     }));
 
     const result: CrashPublicState = {
+      protocolVersion: round.protocolVersion,
       roundNumber: round.roundNumber,
       phase: round.phase as CrashPhase,
       multiplier,
@@ -745,7 +755,7 @@ export class CrashGameLoop {
       const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
       const multiplierNowCents = getCrashMultiplierCents(elapsedMs);
       const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
-      if (computeLiveCrashCommitmentHash(serverSeed, round.publicSalt) !== round.commitmentHash) {
+      if (computeLiveCrashCommitmentHash(serverSeed, round.publicSalt, round.protocolVersion) !== round.commitmentHash) {
         throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
       }
       const crashPointCents = normalizeCrashMultiplierCents(
@@ -917,7 +927,7 @@ export class CrashGameLoop {
       }
 
       const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
-      if (computeLiveCrashCommitmentHash(serverSeed, round.publicSalt) !== round.commitmentHash) {
+      if (computeLiveCrashCommitmentHash(serverSeed, round.publicSalt, round.protocolVersion) !== round.commitmentHash) {
         throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
       }
 
@@ -994,7 +1004,7 @@ export class CrashGameLoop {
       if (!round || round.phase !== 'FLYING') return;
 
       const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
-      if (computeLiveCrashCommitmentHash(serverSeed, round.publicSalt) !== round.commitmentHash) {
+      if (computeLiveCrashCommitmentHash(serverSeed, round.publicSalt, round.protocolVersion) !== round.commitmentHash) {
         throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
       }
 
@@ -1050,8 +1060,9 @@ export class CrashGameLoop {
     const [round] = await tx.insert(crashRounds).values({
       roundNumber,
       phase: 'BETTING',
+      protocolVersion: LIVE_CRASH_PROTOCOL,
       serverSeedCiphertext: encryptServerSeed(serverSeed),
-      commitmentHash: computeLiveCrashCommitmentHash(serverSeed, publicSalt),
+      commitmentHash: computeLiveCrashCommitmentHash(serverSeed, publicSalt, LIVE_CRASH_PROTOCOL),
       publicSalt,
       phaseStartedAt: now,
       createdAt: now
