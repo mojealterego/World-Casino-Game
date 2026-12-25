@@ -4,7 +4,8 @@ import {
   computeLiveCrashCommitmentHash,
   getCrashMultiplierCents,
   normalizeCrashMultiplierCents,
-  resolveCrashCashoutCents
+  resolveCrashCashoutCents,
+  toPublicCrashBetEntries
 } from './crashLoop.ts';
 
 describe('live crash multiplier arithmetic', () => {
@@ -93,6 +94,21 @@ describe('live crash cashout arbitration', () => {
       currentMultiplierCents: 183,
       crashPointCents: 150
     })).toThrowError(expect.objectContaining({ code: 'CRASH_AUTO_CASHOUT_NOT_READY' }));
+  });
+});
+
+describe('live crash public bet projection', () => {
+  it('does not expose account usernames and keeps round-local labels deterministic', () => {
+    const publicBets = toPublicCrashBetEntries([
+      { betMinor: 500, cashoutCents: null, payoutMinor: 0, status: 'PLACED' },
+      { betMinor: 1_000, cashoutCents: 175, payoutMinor: 1_750, status: 'CASHED_OUT' }
+    ]);
+
+    expect(publicBets).toEqual([
+      { username: 'Gracz 01', betMinor: 500 },
+      { username: 'Gracz 02', betMinor: 1_000, cashedOutAt: 1.75, payoutMinor: 1_750 }
+    ]);
+    expect(JSON.stringify(publicBets)).not.toContain('email');
   });
 });
 
