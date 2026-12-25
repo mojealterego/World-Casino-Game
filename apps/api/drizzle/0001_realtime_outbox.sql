@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS "realtime_outbox" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-  "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "user_id" uuid NOT NULL,
   "event_type" varchar(64) NOT NULL,
   "payload" jsonb NOT NULL,
   "attempts" integer DEFAULT 0 NOT NULL,
@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS "realtime_outbox" (
   "processed_at" timestamptz,
   "last_error" varchar(96),
   "created_at" timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT "realtime_outbox_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE,
   CONSTRAINT "realtime_outbox_attempts_non_negative" CHECK ("attempts" >= 0)
 );
 --> statement-breakpoint
