@@ -24,11 +24,18 @@ type ServerToClientEvents = {
     sequence: number;
   }) => void;
   'session:ready': (payload: { userId: string; connectedAt: number }) => void;
-  'game:result': (payload: {
-    eventId: string;
-    result: Record<string, unknown>;
-    delivery: 'at-least-once';
-  }) => void;
+  /**
+   * The client must acknowledge only after persisting the event locally.
+   * Duplicate eventIds are expected and must be deduplicated by the receiver.
+   */
+  'game:result': (
+    payload: {
+      eventId: string;
+      result: Record<string, unknown>;
+      delivery: 'at-least-once';
+    },
+    acknowledge: (ack: { eventId: string; persisted: boolean }) => void
+  ) => void;
 };
 
 type InterServerEvents = Record<string, never>;
@@ -309,11 +316,21 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
             throw new Error('UnsupportedGameResultType');
           }
 
-          io.to('user:' + message.userId + ':game:' + roomSlug).emit('game:result', {
-            eventId: message.id,
-            result: message.payload,
-            delivery: 'at-least-once'
-          });
+          const acknowledgements = await io
+            .to('user:' + message.userId + ':game:' + roomSlug)
+            .timeout(5_000)
+            .emitWithAck('game:result', {
+              eventId: message.id,
+              result: message.payload,
+              delivery: 'at-least-once'
+            });
+
+          const durablyStored = acknowledgements.some(
+            (ack) => ack.eventId === message.id && ack.persisted === true
+          );
+          if (!durablyStored) {
+            throw new Error('RealtimeDeliveryNotAcknowledged');
+          }
 
           await db
             .update(realtimeOutbox)
