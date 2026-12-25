@@ -94,11 +94,20 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
   const subClient = redis.duplicate();
   const revocationSubscriber = redis.duplicate();
 
-  await Promise.all([
-    pubClient.connect(),
-    subClient.connect(),
-    revocationSubscriber.connect()
-  ]);
+  try {
+    await Promise.all([
+      pubClient.connect(),
+      subClient.connect(),
+      revocationSubscriber.connect()
+    ]);
+  } catch (error) {
+    await Promise.allSettled([
+      pubClient.quit(),
+      subClient.quit(),
+      revocationSubscriber.quit()
+    ]);
+    throw error;
+  }
 
   const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(
     app.server,
@@ -177,7 +186,19 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
     }
   });
 
-  await revocationSubscriber.subscribe(SESSION_REVOCATION_CHANNEL);
+  try {
+    await revocationSubscriber.subscribe(SESSION_REVOCATION_CHANNEL);
+  } catch (error) {
+    io.disconnectSockets(true);
+    io.engine.close();
+    await Promise.allSettled([
+      pubClient.quit(),
+      subClient.quit(),
+      revocationSubscriber.quit()
+    ]);
+    throw error;
+  }
+
   revocationSubscriber.on('message', (channel, rawMessage) => {
     if (channel !== SESSION_REVOCATION_CHANNEL || rawMessage.length > 16_384) return;
     try {
