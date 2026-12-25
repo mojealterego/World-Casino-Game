@@ -265,7 +265,11 @@ export const crashRounds = pgTable(
     index('crash_rounds_phase_created_idx').on(table.phase, table.createdAt),
     check('crash_rounds_phase_valid', sql.raw("\"phase\" IN ('BETTING', 'FLYING', 'CRASHED')")),
     check('crash_rounds_number_positive', sql.raw('"round_number" > 0')),
-    check('crash_rounds_point_valid', sql.raw('"crash_point_cents" IS NULL OR "crash_point_cents" BETWEEN 100 AND 1000000'))
+    check('crash_rounds_point_valid', sql.raw('"crash_point_cents" IS NULL OR "crash_point_cents" BETWEEN 100 AND 1000000')),
+    check(
+      'crash_rounds_phase_fields_valid',
+      sql.raw('("phase" = \'CRASHED\' AND "crashed_at" IS NOT NULL AND "crash_point_cents" IS NOT NULL AND "revealed_server_seed" IS NOT NULL) OR ("phase" <> \'CRASHED\' AND "crashed_at" IS NULL AND "crash_point_cents" IS NULL AND "revealed_server_seed" IS NULL)')
+    )
   ]
 );
 
@@ -293,11 +297,17 @@ export const crashBets = pgTable(
     uniqueIndex('crash_bets_user_idempotency_unique').on(table.userId, table.idempotencyKey),
     index('crash_bets_round_status_idx').on(table.roundId, table.status),
     index('crash_bets_user_placed_idx').on(table.userId, table.placedAt),
-    check('crash_bets_amount_positive', sql.raw('"bet_minor" > 0')),
+    check('crash_bets_amount_positive', sql.raw('"bet_minor" BETWEEN 100 AND 100000')),
     check('crash_bets_payout_non_negative', sql.raw('"payout_minor" >= 0')),
+    check('crash_bets_balance_after_bet_valid', sql.raw('"balance_after_bet_minor" BETWEEN 0 AND 9007199254740991')),
+    check('crash_bets_balance_after_settlement_valid', sql.raw('"balance_after_settlement_minor" IS NULL OR "balance_after_settlement_minor" BETWEEN 0 AND 9007199254740991')),
     check('crash_bets_status_valid', sql.raw("\"status\" IN ('PLACED', 'CASHED_OUT', 'LOST')")),
     check('crash_bets_auto_cashout_valid', sql.raw('"auto_cashout_cents" IS NULL OR "auto_cashout_cents" BETWEEN 101 AND 1000000')),
-    check('crash_bets_cashout_valid', sql.raw('"cashout_cents" IS NULL OR "cashout_cents" BETWEEN 100 AND 1000000'))
+    check('crash_bets_cashout_valid', sql.raw('"cashout_cents" IS NULL OR "cashout_cents" BETWEEN 100 AND 1000000')),
+    check(
+      'crash_bets_settlement_fields_valid',
+      sql.raw('("status" = \'PLACED\' AND "cashout_cents" IS NULL AND "payout_minor" = 0 AND "settled_at" IS NULL AND "balance_after_settlement_minor" IS NULL) OR ("status" = \'CASHED_OUT\' AND "cashout_cents" IS NOT NULL AND "payout_minor" > 0 AND "settled_at" IS NOT NULL AND "balance_after_settlement_minor" IS NOT NULL) OR ("status" = \'LOST\' AND "cashout_cents" IS NULL AND "payout_minor" = 0 AND "settled_at" IS NOT NULL AND "balance_after_settlement_minor" IS NULL)')
+    )
   ]
 );
 
