@@ -8,7 +8,7 @@ import {
   sha256Bytes,
   utf8ToBytes,
   verifyServerSeedCommitment,
-} from './provablyFair.ts';
+} from './provablyFair.js';
 
 describe('SHA-256', () => {
   it('matches the FIPS/RFC known vector for an empty message', () => {
@@ -103,6 +103,14 @@ describe('reverse hash chain', () => {
 });
 
 describe('DeterministicByteStream', () => {
+  it('matches the published stream serialization regression vector', () => {
+    const stream = new DeterministicByteStream('server-seed', 'client-seed', 7);
+
+    expect(bytesToHex(stream.nextBytes(32))).toBe(
+      '11d52cc1f80611aa1234ea30f07dd78905ad1d409880426fb6d3654422cfe1f0',
+    );
+  });
+
   it('reproduces identical bytes for identical seeds and nonce', () => {
     const first = new DeterministicByteStream('server-seed', 'client-seed', 7);
     const second = new DeterministicByteStream('server-seed', 'client-seed', 7);
@@ -136,6 +144,12 @@ describe('DeterministicByteStream', () => {
 
     expect(value).toBeGreaterThanOrEqual(0);
     expect(value).toBeLessThan(1);
+  });
+
+  it('uses the pinned unbiased bounded-integer mapping', () => {
+    const stream = new DeterministicByteStream('server-seed', 'client-seed', 7);
+
+    expect(stream.nextInt(10)).toBe(7);
   });
 
   it('returns bounded integers for non-power-of-two and full 32-bit ranges', () => {
