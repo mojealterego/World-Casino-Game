@@ -434,7 +434,7 @@ export function spinQuantumRoulette(
   );
   const color = getPocketColor(pocket);
   const synapseMultipliers = new Map<number, SynapseMultiplier>(
-    synapseNumbers.map(({ number, multiplier }) => [number, multiplier]),
+    synapseNumbers.map(({ number, multiplier }) => [number, multiplier] as const),
   );
 
   let totalBetMinor = 0;
