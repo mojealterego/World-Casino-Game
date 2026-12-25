@@ -1,5 +1,9 @@
-import 'dotenv/config';
+import { resolve } from 'node:path';
+import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+
+loadDotenv({ path: resolve(process.cwd(), '.env') });
+loadDotenv({ path: resolve(process.cwd(), '../../.env') });
 import { getCompliancePolicy } from '@neuro/shared';
 
 const EnvironmentSchema = z.object({
@@ -32,15 +36,21 @@ if (
   throw new Error('SEED_ENCRYPTION_KEY must be valid base64 encoding of exactly 32 bytes.');
 }
 
-if (parsed.data.JWT_SECRET.startsWith('CHANGE_ME_')) {
-  throw new Error('JWT_SECRET is a public example value; generate a private secret before starting the API.');
-}
+const DEFAULT_DEV_JWT_SECRET =
+  'neuro-synapse-local-development-jwt-secret-2026-not-for-production';
 const DEFAULT_DEV_SEED_ENCRYPTION_KEY =
   'QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=';
+
+if (parsed.data.JWT_SECRET.startsWith('CHANGE_ME_')) {
+  throw new Error('JWT_SECRET is a placeholder; configure a local development secret before starting the API.');
+}
 
 if (parsed.data.NODE_ENV === 'production') {
   if (parsed.data.JWT_SECRET.length < 48) {
     throw new Error('Production JWT_SECRET must contain at least 48 characters.');
+  }
+  if (parsed.data.JWT_SECRET === DEFAULT_DEV_JWT_SECRET) {
+    throw new Error('Production must use a private, independently generated JWT_SECRET.');
   }
   if (parsed.data.SEED_ENCRYPTION_KEY === DEFAULT_DEV_SEED_ENCRYPTION_KEY) {
     throw new Error('Production must use a private, independently generated SEED_ENCRYPTION_KEY.');
