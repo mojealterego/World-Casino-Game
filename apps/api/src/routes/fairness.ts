@@ -103,6 +103,33 @@ export async function registerFairnessRoutes(app: FastifyInstance): Promise<void
         throw new ApiError(503, 'FAIRNESS_SESSION_UNAVAILABLE', 'Aktywna sesja Provably Fair jest niedostępna.');
       }
 
+      if (oldSession.clientSeed === parsed.data.clientSeed) {
+        const [previousSession] = await tx
+          .select({
+            serverSeedHash: seedSessions.serverSeedHash,
+            revealedServerSeed: seedSessions.revealedServerSeed
+          })
+          .from(seedSessions)
+          .where(and(
+            eq(seedSessions.userId, request.user.sub),
+            eq(seedSessions.active, false)
+          ))
+          .orderBy(desc(seedSessions.revealedAt))
+          .limit(1);
+
+        return {
+          oldServerSeed: previousSession?.revealedServerSeed ?? null,
+          oldServerSeedHash: previousSession?.serverSeedHash ?? null,
+          newSession: {
+            id: oldSession.id,
+            serverSeedHash: oldSession.serverSeedHash,
+            clientSeed: oldSession.clientSeed,
+            nextNonce: oldSession.nextNonce
+          },
+          unchanged: true
+        };
+      }
+
       const oldServerSeed = decryptServerSeed(oldSession.serverSeedCiphertext);
       if (sha256Hex(oldServerSeed) !== oldSession.serverSeedHash) {
         throw new ApiError(503, 'FAIRNESS_COMMITMENT_MISMATCH', 'Nie można potwierdzić poprzedniego zobowiązania.');
@@ -141,15 +168,25 @@ export async function registerFairnessRoutes(app: FastifyInstance): Promise<void
         .set({ clientSeed: parsed.data.clientSeed, updatedAt: now })
         .where(eq(users.id, request.user.sub));
 
-      return { oldServerSeed, oldServerSeedHash: oldSession.serverSeedHash, newSession };
+      return {
+        oldServerSeed,
+        oldServerSeedHash: oldSession.serverSeedHash,
+        newSession,
+        unchanged: false
+      };
     });
 
-    request.log.info({ event: 'fairness_seed_rotated', userId: request.user.sub });
+    if (!rotation.unchanged) {
+      request.log.info({ event: 'fairness_seed_rotated', userId: request.user.sub });
+    }
     return reply.send({
-      previous: {
-        serverSeedHash: rotation.oldServerSeedHash,
-        serverSeed: rotation.oldServerSeed
-      },
+      previous: rotation.oldServerSeedHash && rotation.oldServerSeed !== null
+        ? {
+            serverSeedHash: rotation.oldServerSeedHash,
+            serverSeed: rotation.oldServerSeed
+          }
+        : null,
+      unchanged: rotation.unchanged,
       active: rotation.newSession
     });
   });
