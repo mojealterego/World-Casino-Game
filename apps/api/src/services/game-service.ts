@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   getMaxSlotStakeForAge,
   isAgeEligible
@@ -250,16 +250,9 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       throw new ApiError(503, 'FAIRNESS_NONCE_EXHAUSTED', 'Sesja Provably Fair wymaga rotacji.');
     }
 
-    const [lastRound] = await tx
-      .select({ createdAt: gameRounds.createdAt })
-      .from(gameRounds)
-      .where(eq(gameRounds.userId, input.userId))
-      .orderBy(desc(gameRounds.createdAt))
-      .limit(1);
-
     if (
-      lastRound &&
-      now.getTime() - lastRound.createdAt.getTime() < config.compliancePolicy.minSpinIntervalMs
+      now.getTime() - controls.lastActivityAt.getTime() <
+      config.compliancePolicy.minSpinIntervalMs
     ) {
       throw new ApiError(429, 'GAME_COOLDOWN', 'Odczekaj przed rozpoczęciem kolejnej rundy.');
     }
