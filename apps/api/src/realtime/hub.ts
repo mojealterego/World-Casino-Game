@@ -7,6 +7,7 @@ import { config } from '../config.ts';
 import { db } from '../db/client.ts';
 import { authSessions } from '../db/schema.ts';
 import { redis } from '../infra/redis.ts';
+import { SESSION_REVOCATION_CHANNEL } from '../infra/session-revocation.ts';
 
 type ClientToServerEvents = {
   'client:ping': (ack: (payload: { serverTimeMs: number; sequence: number }) => void) => void;
@@ -26,7 +27,12 @@ type ServerToClientEvents = {
 };
 
 type InterServerEvents = Record<string, never>;
-type SocketData = { userId: string; sessionId: string; connectedAt: number };
+type SocketData = {
+  userId: string;
+  sessionId: string;
+  sessionExpiresAt: number;
+  connectedAt: number;
+};
 
 const ALLOWED_GAMES = new Set([
   'neuro-cascade',
@@ -43,6 +49,23 @@ async function allowRealtimeEvent(userId: string, event: string): Promise<boolea
   return count <= 60;
 }
 
+async function isActiveSocketSession(
+  socket: { data: SocketData }
+): Promise<boolean> {
+  if (socket.data.sessionExpiresAt <= Date.now()) return false;
+  const [session] = await db
+    .select({ id: authSessions.id })
+    .from(authSessions)
+    .where(and(
+      eq(authSessions.id, socket.data.sessionId),
+      eq(authSessions.userId, socket.data.userId),
+      isNull(authSessions.endedAt),
+      gt(authSessions.expiresAt, new Date())
+    ))
+    .limit(1);
+  return session !== undefined;
+}
+
 export type RealtimeHub = {
   io: Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
   close: () => Promise<void>;
@@ -56,10 +79,12 @@ export type RealtimeHub = {
 export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeHub> {
   const pubClient = redis.duplicate();
   const subClient = redis.duplicate();
+  const revocationSubscriber = redis.duplicate();
 
   await Promise.all([
     pubClient.connect(),
-    subClient.connect()
+    subClient.connect(),
+    revocationSubscriber.connect()
   ]);
 
   const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(
@@ -111,7 +136,10 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
       }
 
       const [session] = await db
-        .select({ id: authSessions.id })
+        .select({
+          id: authSessions.id,
+          expiresAt: authSessions.expiresAt
+        })
         .from(authSessions)
         .where(and(
           eq(authSessions.id, payload.sid),
@@ -128,6 +156,7 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
 
       socket.data.userId = payload.sub;
       socket.data.sessionId = payload.sid;
+      socket.data.sessionExpiresAt = session.expiresAt.getTime();
       socket.data.connectedAt = Date.now();
       next();
     } catch {
@@ -135,8 +164,38 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
     }
   });
 
+  await revocationSubscriber.subscribe(SESSION_REVOCATION_CHANNEL);
+  revocationSubscriber.on('message', (channel, rawMessage) => {
+    if (channel !== SESSION_REVOCATION_CHANNEL || rawMessage.length > 16_384) return;
+    try {
+      const payload: unknown = JSON.parse(rawMessage);
+      if (
+        payload === null ||
+        typeof payload !== 'object' ||
+        !('sessionIds' in payload) ||
+        !Array.isArray(payload.sessionIds) ||
+        payload.sessionIds.length > 100
+      ) {
+        return;
+      }
+
+      for (const sessionId of payload.sessionIds) {
+        if (typeof sessionId === 'string' && /^[0-9a-f-]{36}$/i.test(sessionId)) {
+          io.in('session:' + sessionId).disconnectSockets(true);
+        }
+      }
+    } catch {
+      // Ignore malformed internal pub/sub payloads; request-time validation remains authoritative.
+    }
+  });
+
   io.on('connection', (socket) => {
     socket.join('user:' + socket.data.userId);
+    socket.join('session:' + socket.data.sessionId);
+    const expiresInMs = socket.data.sessionExpiresAt - Date.now();
+    const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, expiresInMs));
+    expiryTimer.unref();
+    socket.once('disconnect', () => clearTimeout(expiryTimer));
     socket.emit('session:ready', {
       userId: socket.data.userId,
       connectedAt: socket.data.connectedAt
@@ -144,6 +203,10 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
 
     socket.on('client:ping', async (ack) => {
       try {
+        if (!(await isActiveSocketSession(socket))) {
+          socket.disconnect(true);
+          return;
+        }
         if (!(await allowRealtimeEvent(socket.data.userId, 'ping'))) {
           ack({ serverTimeMs: Date.now(), sequence });
           return;
@@ -160,6 +223,11 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
         return;
       }
       try {
+        if (!(await isActiveSocketSession(socket))) {
+          ack({ ok: false, code: 'SESSION_EXPIRED' });
+          socket.disconnect(true);
+          return;
+        }
         if (!(await allowRealtimeEvent(socket.data.userId, 'subscribe'))) {
           ack({ ok: false, code: 'RATE_LIMITED' });
           return;
@@ -204,7 +272,8 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
       io.engine.close();
       await Promise.allSettled([
         pubClient.quit(),
-        subClient.quit()
+        subClient.quit(),
+        revocationSubscriber.quit()
       ]);
     }
   };
