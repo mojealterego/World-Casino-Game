@@ -273,7 +273,10 @@ export const crashRounds = pgTable(
     check(
       'crash_rounds_phase_fields_valid',
       sql.raw('("phase" = \'CRASHED\' AND "crashed_at" IS NOT NULL AND "crash_point_cents" IS NOT NULL AND "revealed_server_seed" IS NOT NULL) OR ("phase" <> \'CRASHED\' AND "crashed_at" IS NULL AND "crash_point_cents" IS NULL AND "revealed_server_seed" IS NULL)')
-    )
+    ),
+    check('crash_rounds_commitment_hash_hex', sql.raw('"commitment_hash" ~ \'^[0-9a-f]{64}$\'')),
+    check('crash_rounds_public_salt_hex', sql.raw('"public_salt" ~ \'^[0-9a-f]{32}$\'')),
+    check('crash_rounds_revealed_seed_hex', sql.raw('"revealed_server_seed" IS NULL OR "revealed_server_seed" ~ \'^[0-9a-f]{64}$\''))
   ]
 );
 
