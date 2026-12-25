@@ -17,6 +17,7 @@ export interface VirtualSettlement {
   balanceAfterStakeMinor: number;
   balanceAfterRoundMinor: number;
   lossDeltaMinor: number;
+  dailyLossAfterMinor: number;
   effectiveDailyLossLimitMinor: number;
   dailyLossRemainingMinor: number;
 }
