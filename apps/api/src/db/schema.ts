@@ -80,7 +80,7 @@ export const gameRounds = pgTable(
     protocolVersion: varchar('protocol_version', { length: 64 }).notNull(),
     seedSessionId: uuid('seed_session_id').notNull().references(() => seedSessions.id, { onDelete: 'restrict' }),
     nonce: bigint('nonce', { mode: 'number' }).notNull(),
-    serverSeedHash: varchar('server_seed_hash', { length: 64 }).notNull(),
+    commitmentHash: varchar('commitment_hash', { length: 64 }).notNull(),
     clientSeed: varchar('client_seed', { length: 64 }).notNull(),
     betMinor: bigint('bet_minor', { mode: 'number' }).notNull(),
     payoutMinor: bigint('payout_minor', { mode: 'number' }).notNull(),
