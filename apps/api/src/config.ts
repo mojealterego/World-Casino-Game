@@ -15,6 +15,7 @@ const EnvironmentSchema = z.object({
   REDIS_URL: z.string().url(),
   JWT_SECRET: z.string().min(32),
   SEED_ENCRYPTION_KEY: z.string().min(1),
+  METRICS_TOKEN: z.string().min(32).optional(),
   CORS_ORIGIN: z.string().default('http://localhost:8081,http://localhost:19006'),
   JURISDICTION_MODE: z.enum(['SOCIAL_GLOBAL', 'UKGC_2026', 'GGL_DE', 'MGA_EU']).default('SOCIAL_GLOBAL'),
   INITIAL_VIRTUAL_CHIPS: z.coerce.number().int().min(0).max(10_000_000).default(100_000),
