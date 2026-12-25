@@ -104,8 +104,6 @@ function toJsonRecord(value: Record<string, unknown>): Record<string, unknown> {
  */
 export async function executeGameRound(input: GameRequest): Promise<GameResponse> {
   const requestHash = createRequestHash(input.operation, input.request);
-  const now = new Date();
-  const metricDate = now.toISOString().slice(0, 10);
 
   return db.transaction(async (tx) => {
     const claimed = await tx
@@ -166,9 +164,12 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       ))
       .for('update')
       .limit(1);
-    if (!session || session.endedAt || session.expiresAt.getTime() <= now.getTime()) {
+    const decisionAt = new Date();
+    if (!session || session.endedAt || session.expiresAt.getTime() <= decisionAt.getTime()) {
       throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
     }
+    const now = decisionAt;
+    const metricDate = now.toISOString().slice(0, 10);
     const ageYears = completedAge(user.birthDate, now);
     if (!isAgeEligible(config.compliancePolicy, ageYears)) {
       throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
