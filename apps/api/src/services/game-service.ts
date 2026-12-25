@@ -187,11 +187,31 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
     }
 
+    let effectiveSessionLimitMinutes = controls.sessionLimitMinutes;
+    if (
+      controls.requestedSessionLimitMinutes !== null &&
+      controls.requestedSessionLimitMinutes !== undefined &&
+      controls.sessionLimitIncreaseAvailableAt !== null &&
+      controls.sessionLimitIncreaseAvailableAt !== undefined &&
+      controls.sessionLimitIncreaseAvailableAt.getTime() <= now.getTime()
+    ) {
+      effectiveSessionLimitMinutes = controls.requestedSessionLimitMinutes;
+      await tx
+        .update(playerControls)
+        .set({
+          sessionLimitMinutes: effectiveSessionLimitMinutes,
+          requestedSessionLimitMinutes: null,
+          sessionLimitIncreaseAvailableAt: null,
+          updatedAt: now
+        })
+        .where(eq(playerControls.userId, input.userId));
+    }
+
     const playSession = resolvePlaySession({
       startedAt: controls.playSessionStartedAt,
       lastActivityAt: controls.lastActivityAt,
       now,
-      limitMinutes: controls.sessionLimitMinutes
+      limitMinutes: effectiveSessionLimitMinutes
     });
     if (playSession.expired) {
       throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
