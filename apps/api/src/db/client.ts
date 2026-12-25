@@ -5,6 +5,7 @@ import { schema } from './schema.ts';
 
 export const pool = new Pool({
   connectionString: config.DATABASE_URL,
+  ssl: config.databaseSsl ? { rejectUnauthorized: true } : false,
   max: 20,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
