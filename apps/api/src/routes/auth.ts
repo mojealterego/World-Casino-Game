@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import {
   LoginSchema,
   RegisterSchema
@@ -11,6 +11,7 @@ import { config } from '../config.ts';
 import { db } from '../db/client.ts';
 import {
   ledgerEntries,
+  authSessions,
   playerControls,
   seedSessions,
   users,
@@ -96,8 +97,17 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
         await tx.insert(playerControls).values({
           userId: createdUser.id,
-          dailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor
+          dailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor,
+          sessionLimitMinutes: 240
         });
+
+        const sessionExpiresAt = new Date(now.getTime() + 240 * 60_000);
+        const [createdSession] = await tx.insert(authSessions).values({
+          userId: createdUser.id,
+          expiresAt: sessionExpiresAt
+        }).returning({ id: authSessions.id });
+
+        if (!createdSession) throw new Error('Auth session insert did not return a row.');
 
         await tx.insert(seedSessions).values({
           userId: createdUser.id,
@@ -117,16 +127,24 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
           });
         }
 
-        return createdUser;
+        return {
+          ...createdUser,
+          sessionId: createdSession.id,
+          sessionExpiresAt
+        };
       });
 
-      const token = app.jwt.sign({ sub: account.id });
+      const expiresInSeconds = Math.floor((account.sessionExpiresAt.getTime() - now.getTime()) / 1_000);
+      const token = app.jwt.sign(
+        { sub: account.id, sid: account.sessionId },
+        { expiresIn: expiresInSeconds }
+      );
       request.log.info({ event: 'account_registered', userId: account.id });
       return reply.code(201).send({
         user: { id: account.id, email: account.email, username: account.username },
         token,
         tokenType: 'Bearer',
-        expiresInSeconds: 900,
+        expiresInSeconds,
         wallet: {
           currencyCode: 'CHIPS',
           balanceMinor: config.INITIAL_VIRTUAL_CHIPS
@@ -173,14 +191,60 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nieprawidłowy e-mail lub hasło.');
     }
 
-    const token = app.jwt.sign({ sub: account.id });
+    const now = new Date();
+    const [controls] = await db
+      .select({ sessionLimitMinutes: playerControls.sessionLimitMinutes })
+      .from(playerControls)
+      .where(eq(playerControls.userId, account.id))
+      .limit(1);
+    const sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
+    const sessionExpiresAt = new Date(now.getTime() + sessionLimitMinutes * 60_000);
+
+    const session = await db.transaction(async (tx) => {
+      await tx
+        .update(authSessions)
+        .set({ endedAt: now })
+        .where(and(
+          eq(authSessions.userId, account.id),
+          isNull(authSessions.endedAt)
+        ));
+
+      const [createdSession] = await tx.insert(authSessions).values({
+        userId: account.id,
+        expiresAt: sessionExpiresAt
+      }).returning({ id: authSessions.id });
+
+      if (!createdSession) throw new Error('Auth session insert did not return a row.');
+      return createdSession;
+    });
+
+    const expiresInSeconds = Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1_000);
+    const token = app.jwt.sign(
+      { sub: account.id, sid: session.id },
+      { expiresIn: expiresInSeconds }
+    );
     request.log.info({ event: 'account_login', userId: account.id });
     return reply.send({
       user: { id: account.id, email: account.email, username: account.username },
       token,
       tokenType: 'Bearer',
-      expiresInSeconds: 900
+      expiresInSeconds
     });
+  });
+
+  app.post('/v1/auth/logout', {
+    preHandler: app.authenticate
+  }, async (request, reply) => {
+    const now = new Date();
+    await db
+      .update(authSessions)
+      .set({ endedAt: now })
+      .where(and(
+        eq(authSessions.id, request.user.sid),
+        eq(authSessions.userId, request.user.sub),
+        isNull(authSessions.endedAt)
+      ));
+    return reply.code(204).send();
   });
 
   app.get('/v1/me', {
