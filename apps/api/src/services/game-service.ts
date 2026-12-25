@@ -12,6 +12,7 @@ import {
   gameRounds,
   idempotencyRecords,
   ledgerEntries,
+  authSessions,
   playerControls,
   playerDailyMetrics,
   playerInventory,
@@ -38,6 +39,7 @@ type EngineExecution = {
 
 type GameRequest = {
   userId: string;
+  sessionId: string;
   operation: string;
   gameType: string;
   idempotencyKey: string;
@@ -161,6 +163,20 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       return existing.response as GameResponse;
     }
 
+    const [session] = await tx
+      .select()
+      .from(authSessions)
+      .where(and(
+        eq(authSessions.id, input.sessionId),
+        eq(authSessions.userId, input.userId),
+        eq(authSessions.endedAt, null as never)
+      ))
+      .for('update')
+      .limit(1);
+    if (!session || session.endedAt || session.expiresAt.getTime() <= now.getTime()) {
+      throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
+    }
+
     const [user] = await tx
       .select()
       .from(users)
@@ -187,13 +203,6 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
     if (controls.selfExcludedUntil && controls.selfExcludedUntil.getTime() > now.getTime()) {
       throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
     }
-    if (
-      controls.sessionStartedAt &&
-      now.getTime() - controls.sessionStartedAt.getTime() >= controls.sessionLimitMinutes * 60_000
-    ) {
-      throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto ustawiony limit czasu sesji.');
-    }
-
     let effectiveDailyLossLimit = controls.dailyLossLimitMinor;
     if (
       controls.requestedDailyLossLimitMinor !== null &&
