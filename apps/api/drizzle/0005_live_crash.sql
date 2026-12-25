@@ -36,6 +36,7 @@ CREATE TABLE "crash_bets" (
   "user_id" uuid NOT NULL,
   "idempotency_key" varchar(128) NOT NULL,
   "request_hash" varchar(64) NOT NULL,
+  "metric_date" date NOT NULL,
   "bet_minor" bigint NOT NULL,
   "auto_cashout_cents" integer,
   "cashout_cents" integer,
