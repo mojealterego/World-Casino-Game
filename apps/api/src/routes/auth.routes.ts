@@ -7,6 +7,7 @@ import {
 } from '@neuro/shared';
 import { sha256Hex } from '@neuro/game-engine';
 import { ApiError } from '../core/errors.ts';
+import { calculateCompletedAge } from '../core/age.ts';
 import { config } from '../config.ts';
 import { db } from '../db/client.ts';
 import {
@@ -22,21 +23,6 @@ import { encryptServerSeed } from '../security/seed-vault.ts';
 import { publishSessionRevocations } from '../infra/session-revocation.ts';
 import { resolvePlaySession } from '../core/play-session.ts';
 
-function completedAge(birthDate: string, now: Date): number {
-  const birth = new Date(birthDate + 'T00:00:00.000Z');
-  if (Number.isNaN(birth.getTime()) || birth.getTime() > now.getTime()) {
-    throw new ApiError(400, 'INVALID_BIRTH_DATE', 'Nieprawidłowa data urodzenia.');
-  }
-
-  let age = now.getUTCFullYear() - birth.getUTCFullYear();
-  if (
-    now.getUTCMonth() < birth.getUTCMonth() ||
-    (now.getUTCMonth() === birth.getUTCMonth() && now.getUTCDate() < birth.getUTCDate())
-  ) {
-    age -= 1;
-  }
-  return age;
-}
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' &&
@@ -65,7 +51,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const input = parsed.data;
     const now = new Date();
-    if (completedAge(input.birthDate, now) < config.compliancePolicy.minAgeYears) {
+    if (calculateCompletedAge(input.birthDate, now) < config.compliancePolicy.minAgeYears) {
       throw new ApiError(403, 'AGE_RESTRICTED', 'Rejestracja wymaga ukończonych 18 lat.');
     }
 
