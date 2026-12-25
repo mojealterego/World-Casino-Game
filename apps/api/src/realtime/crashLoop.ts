@@ -367,8 +367,8 @@ export class CrashGameLoop {
         .for('update')
         .limit(1);
 
-      const now = new Date();
-      if (!session || session.expiresAt.getTime() <= now.getTime()) {
+      const sessionCheckedAt = new Date();
+      if (!session || session.expiresAt.getTime() <= sessionCheckedAt.getTime()) {
         throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
       }
 
@@ -398,11 +398,6 @@ export class CrashGameLoop {
         };
       }
 
-      const age = calculateCompletedAge(user.birthDate, now);
-      if (!isAgeEligible(config.compliancePolicy, age)) {
-        throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
-      }
-
       const [controls] = await tx.select()
         .from(playerControls)
         .where(eq(playerControls.userId, input.userId))
@@ -411,6 +406,48 @@ export class CrashGameLoop {
 
       if (!controls) {
         throw new ApiError(403, 'PLAYER_CONTROLS_MISSING', 'Nie można potwierdzić ustawień ochrony gracza.');
+      }
+
+      const [wallet] = await tx.select()
+        .from(wallets)
+        .where(eq(wallets.userId, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!wallet || wallet.currencyCode !== 'CHIPS') {
+        throw new ApiError(500, 'VIRTUAL_WALLET_UNAVAILABLE', 'Portfel wirtualny jest niedostępny.');
+      }
+
+      const [state] = await tx.select()
+        .from(crashGameState)
+        .where(eq(crashGameState.id, GLOBAL_STATE_ID))
+        .for('update')
+        .limit(1);
+
+      if (!state?.activeRoundId) {
+        throw new ApiError(503, 'CRASH_ROUND_UNAVAILABLE', 'Nie ma aktywnej rundy Synapse Crash.');
+      }
+
+      const [round] = await tx.select()
+        .from(crashRounds)
+        .where(eq(crashRounds.id, state.activeRoundId))
+        .for('update')
+        .limit(1);
+
+      // Make the wager decision only after all rows that serialize gameplay
+      // and the global round have been locked.
+      const now = new Date();
+      if (session.expiresAt.getTime() <= now.getTime()) {
+        throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
+      }
+      if (!round || round.phase !== 'BETTING' ||
+          now.getTime() - round.phaseStartedAt.getTime() >= BETTING_DURATION_MS) {
+        throw new ApiError(409, 'CRASH_BETTING_CLOSED', 'Zakłady w tej rundzie są już zamknięte.');
+      }
+
+      const age = calculateCompletedAge(user.birthDate, now);
+      if (!isAgeEligible(config.compliancePolicy, age)) {
+        throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
       }
       if (controls.selfExcludedUntil && controls.selfExcludedUntil.getTime() > now.getTime()) {
         throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
@@ -450,36 +487,6 @@ export class CrashGameLoop {
       });
       if (playSession.expired) {
         throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
-      }
-      const [wallet] = await tx.select()
-        .from(wallets)
-        .where(eq(wallets.userId, input.userId))
-        .for('update')
-        .limit(1);
-
-      if (!wallet || wallet.currencyCode !== 'CHIPS') {
-        throw new ApiError(500, 'VIRTUAL_WALLET_UNAVAILABLE', 'Portfel wirtualny jest niedostępny.');
-      }
-
-      const [state] = await tx.select()
-        .from(crashGameState)
-        .where(eq(crashGameState.id, GLOBAL_STATE_ID))
-        .for('update')
-        .limit(1);
-
-      if (!state?.activeRoundId) {
-        throw new ApiError(503, 'CRASH_ROUND_UNAVAILABLE', 'Nie ma aktywnej rundy Synapse Crash.');
-      }
-
-      const [round] = await tx.select()
-        .from(crashRounds)
-        .where(eq(crashRounds.id, state.activeRoundId))
-        .for('update')
-        .limit(1);
-
-      if (!round || round.phase !== 'BETTING' ||
-          now.getTime() - round.phaseStartedAt.getTime() >= BETTING_DURATION_MS) {
-        throw new ApiError(409, 'CRASH_BETTING_CLOSED', 'Zakłady w tej rundzie są już zamknięte.');
       }
 
       const [sameRoundBet] = await tx.select({ id: crashBets.id })
