@@ -195,17 +195,19 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nieprawidłowy e-mail lub hasło.');
     }
 
-    const now = new Date();
     const sessionState = await db.transaction(async (tx) => {
       // Account lock serializes concurrent login, gameplay and control updates.
       const [lockedUser] = await tx
-        .select({ id: users.id })
+        .select({ id: users.id, disabledAt: users.disabledAt })
         .from(users)
         .where(eq(users.id, account.id))
         .for('update')
         .limit(1);
-      if (!lockedUser) throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nieprawidłowy e-mail lub hasło.');
+      if (!lockedUser || lockedUser.disabledAt) {
+        throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nieprawidłowy e-mail lub hasło.');
+      }
 
+      const now = new Date();
       const revokedSessions = await tx
         .update(authSessions)
         .set({ endedAt: now })
@@ -228,10 +230,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         .for('update')
         .limit(1);
 
-      let sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
+      if (!controls) {
+        throw new ApiError(403, 'PLAYER_CONTROLS_MISSING', 'Nie można potwierdzić ustawień ochrony gracza.');
+      }
+
+      let sessionLimitMinutes = controls.sessionLimitMinutes;
       if (
-        controls?.requestedSessionLimitMinutes !== null &&
-        controls?.requestedSessionLimitMinutes !== undefined &&
+        controls.requestedSessionLimitMinutes !== null &&
+        controls.requestedSessionLimitMinutes !== undefined &&
         controls.sessionLimitIncreaseAvailableAt !== null &&
         controls.sessionLimitIncreaseAvailableAt !== undefined &&
         controls.sessionLimitIncreaseAvailableAt.getTime() <= now.getTime()
@@ -249,8 +255,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const playSession = resolvePlaySession({
-        startedAt: controls?.playSessionStartedAt ?? now,
-        lastActivityAt: controls?.lastActivityAt ?? now,
+        startedAt: controls.playSessionStartedAt,
+        lastActivityAt: controls.lastActivityAt,
         now,
         limitMinutes: sessionLimitMinutes
       });
@@ -258,7 +264,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana przed kolejną sesją.');
       }
 
-      if (controls && playSession.idleResetApplied) {
+      if (playSession.idleResetApplied) {
         await tx
           .update(playerControls)
           .set({
@@ -287,7 +293,18 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     await publishSessionRevocations(sessionState.revokedSessionIds);
 
     const sessionExpiresAt = sessionState.sessionExpiresAt;
-    const expiresInSeconds = Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1_000);
+    const expiresInSeconds = Math.floor((sessionExpiresAt.getTime() - Date.now()) / 1_000);
+    if (expiresInSeconds <= 0) {
+      await db
+        .update(authSessions)
+        .set({ endedAt: new Date() })
+        .where(and(
+          eq(authSessions.id, sessionState.session.id),
+          eq(authSessions.userId, account.id),
+          isNull(authSessions.endedAt)
+        ));
+      throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
+    }
     const token = app.jwt.sign(
       { sub: account.id, sid: sessionState.session.id },
       { expiresIn: expiresInSeconds }
