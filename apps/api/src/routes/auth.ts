@@ -20,6 +20,7 @@ import {
 import { hashPassword, verifyPassword } from '../security/password.ts';
 import { encryptServerSeed } from '../security/seed-vault.ts';
 import { publishSessionRevocations } from '../infra/session-revocation.ts';
+import { resolvePlaySession } from '../core/play-session.ts';
 
 function completedAge(birthDate: string, now: Date): number {
   const birth = new Date(birthDate + 'T00:00:00.000Z');
@@ -99,7 +100,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         await tx.insert(playerControls).values({
           userId: createdUser.id,
           dailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor,
-          sessionLimitMinutes: 240
+          sessionLimitMinutes: 240,
+          playSessionStartedAt: now,
+          lastActivityAt: now
         });
 
         const sessionExpiresAt = new Date(now.getTime() + 240 * 60_000);
@@ -213,13 +216,39 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         .returning({ id: authSessions.id });
 
       const [controls] = await tx
-        .select({ sessionLimitMinutes: playerControls.sessionLimitMinutes })
+        .select({
+          sessionLimitMinutes: playerControls.sessionLimitMinutes,
+          playSessionStartedAt: playerControls.playSessionStartedAt,
+          lastActivityAt: playerControls.lastActivityAt
+        })
         .from(playerControls)
         .where(eq(playerControls.userId, account.id))
         .for('update')
         .limit(1);
+
       const sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
-      const sessionExpiresAt = new Date(now.getTime() + sessionLimitMinutes * 60_000);
+      const playSession = resolvePlaySession({
+        startedAt: controls?.playSessionStartedAt ?? now,
+        lastActivityAt: controls?.lastActivityAt ?? now,
+        now,
+        limitMinutes: sessionLimitMinutes
+      });
+      if (playSession.expired) {
+        throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana przed kolejną sesją.');
+      }
+
+      if (controls && playSession.idleResetApplied) {
+        await tx
+          .update(playerControls)
+          .set({
+            playSessionStartedAt: playSession.startedAt,
+            lastActivityAt: now,
+            updatedAt: now
+          })
+          .where(eq(playerControls.userId, account.id));
+      }
+
+      const sessionExpiresAt = playSession.expiresAt;
 
       const [createdSession] = await tx.insert(authSessions).values({
         userId: account.id,
