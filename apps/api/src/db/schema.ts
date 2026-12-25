@@ -277,6 +277,7 @@ export const crashBets = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
     idempotencyKey: varchar('idempotency_key', { length: 128 }).notNull(),
     requestHash: varchar('request_hash', { length: 64 }).notNull(),
+    metricDate: date('metric_date', { mode: 'string' }).notNull(),
     betMinor: bigint('bet_minor', { mode: 'number' }).notNull(),
     autoCashoutCents: integer('auto_cashout_cents'),
     cashoutCents: integer('cashout_cents'),
