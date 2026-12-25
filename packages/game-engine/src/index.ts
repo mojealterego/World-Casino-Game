@@ -8,3 +8,4 @@ export * from './provablyFair.ts';
 export * from './neuroCascade.ts';
 export * from './synapseCrash.ts';
 export * from './quantumRoulette.ts';
+export * from './neuralCases.ts';
