@@ -1,10 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  CrashBetSchema,
   OpenCaseSchema,
   SpinCascadeSchema,
   SpinRouletteSchema
 } from '@neuro/shared';
 import {
+  calculateCrashPayoutMinor,
+  computeCrashPoint,
   openNeuralCase,
   spinNeuroCascade,
   spinQuantumRoulette
@@ -12,6 +15,72 @@ import {
 import { executeGameRound } from '../services/game-service.ts';
 
 export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
+  app.post('/v1/games/synapse-crash/auto-bet', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const parsed = CrashBetSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Parametry Synapse Crash są nieprawidłowe.',
+          issues: parsed.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message
+          }))
+        }
+      });
+    }
+    if (parsed.data.autoCashoutMultiplier === undefined) {
+      return reply.code(400).send({
+        error: {
+          code: 'AUTO_CASHOUT_REQUIRED',
+          message: 'Ten endpoint obsługuje wyłącznie automatyczne wyjście z rundy.'
+        }
+      });
+    }
+
+    const input = parsed.data;
+    const response = await executeGameRound({
+      userId: request.user.sub,
+      operation: 'SYNAPSE_CRASH_AUTO_BET',
+      gameType: 'SYNAPSE_CRASH',
+      idempotencyKey: input.idempotencyKey,
+      request: {
+        betMinor: input.betMinor,
+        autoCashoutMultiplier: input.autoCashoutMultiplier
+      },
+      execute: ({ serverSeed, serverSeedHash, clientSeed, nonce }) => {
+        const publicSalt = clientSeed + ':' + nonce;
+        const crashPoint = computeCrashPoint(serverSeed, publicSalt);
+        const cashedOut = input.autoCashoutMultiplier < crashPoint;
+        const payoutMinor = cashedOut
+          ? calculateCrashPayoutMinor(input.betMinor, input.autoCashoutMultiplier)
+          : 0;
+
+        return {
+          protocolVersion: 'SYNAPSE_CRASH_V1_AUTO',
+          betMinor: input.betMinor,
+          payoutMinor,
+          result: {
+            protocolVersion: 'SYNAPSE_CRASH_V1_AUTO',
+            serverSeedHash,
+            clientSeed,
+            nonce,
+            publicSalt,
+            crashPoint,
+            autoCashoutMultiplier: input.autoCashoutMultiplier,
+            cashedOut,
+            declaredRtpPct: 98
+          }
+        };
+      }
+    });
+
+    return reply.send(response);
+  });
+
   app.post('/v1/games/neuro-cascade/spin', {
     preHandler: app.authenticate,
     config: { rateLimit: { max: 20, timeWindow: '1 minute' } }
