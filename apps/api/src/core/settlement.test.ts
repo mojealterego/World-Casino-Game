@@ -22,7 +22,8 @@ describe('virtual wallet settlement', () => {
       netDeltaMinor: 500,
       balanceAfterStakeMinor: 9_000,
       balanceAfterRoundMinor: 10_500,
-      lossDeltaMinor: 0,
+      lossDeltaMinor: -500,
+      dailyLossAfterMinor: 1_500,
       effectiveDailyLossLimitMinor: 4_000,
       dailyLossRemainingMinor: 2_000
     });
@@ -36,7 +37,20 @@ describe('virtual wallet settlement', () => {
 
     expect(result.netDeltaMinor).toBe(-800);
     expect(result.lossDeltaMinor).toBe(800);
+    expect(result.dailyLossAfterMinor).toBe(2_800);
     expect(result.balanceAfterRoundMinor).toBe(9_200);
+  });
+
+  it('uses a later win to reduce accumulated daily net loss', () => {
+    const result = calculateVirtualSettlement({
+      ...DEFAULT_INPUT,
+      dailyLossUsedMinor: 2_000,
+      payoutMinor: 1_500
+    });
+
+    expect(result.netDeltaMinor).toBe(500);
+    expect(result.lossDeltaMinor).toBe(-500);
+    expect(result.dailyLossAfterMinor).toBe(1_500);
   });
 
   it('uses the strictest player and product loss limit', () => {
