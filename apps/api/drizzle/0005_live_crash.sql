@@ -40,6 +40,8 @@ CREATE TABLE "crash_bets" (
   "auto_cashout_cents" integer,
   "cashout_cents" integer,
   "payout_minor" bigint DEFAULT 0 NOT NULL,
+  "balance_after_bet_minor" bigint NOT NULL,
+  "balance_after_settlement_minor" bigint,
   "status" varchar(12) DEFAULT 'PLACED' NOT NULL,
   "placed_at" timestamptz DEFAULT now() NOT NULL,
   "settled_at" timestamptz,
