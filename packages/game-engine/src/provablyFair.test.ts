@@ -8,7 +8,7 @@ import {
   sha256Bytes,
   utf8ToBytes,
   verifyServerSeedCommitment,
-} from './provablyFair.js';
+} from './provablyFair';
 
 describe('SHA-256', () => {
   it('matches the FIPS/RFC known vector for an empty message', () => {
