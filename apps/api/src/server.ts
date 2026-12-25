@@ -3,6 +3,7 @@ import { config } from './config.ts';
 import { closeDatabase, pool } from './db/client.ts';
 import { closeRedis, connectRedis } from './infra/redis.ts';
 import { createRealtimeHub } from './realtime/hub.ts';
+import { eventLoopHistogram } from './observability/metrics.ts';
 
 async function main(): Promise<void> {
   await connectRedis();
@@ -19,6 +20,7 @@ async function main(): Promise<void> {
 
     try {
       await realtime.close();
+      eventLoopHistogram.disable();
       await app.close();
       await closeDatabase();
       await closeRedis();
