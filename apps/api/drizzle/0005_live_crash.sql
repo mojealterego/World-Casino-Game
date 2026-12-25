@@ -14,7 +14,7 @@ CREATE TABLE "crash_rounds" (
   "round_number" bigint NOT NULL,
   "phase" varchar(12) NOT NULL,
   "server_seed_ciphertext" text NOT NULL,
-  "server_seed_hash" varchar(64) NOT NULL,
+  "commitment_hash" varchar(64) NOT NULL,
   "revealed_server_seed" text,
   "public_salt" varchar(64) NOT NULL,
   "crash_point_cents" integer,
