@@ -1335,6 +1335,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "protocol_version": {
+          "name": "protocol_version",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'SYNAPSE_CRASH_LIVE_V1'"
+        },
         "phase": {
           "name": "phase",
           "type": "varchar(12)",
