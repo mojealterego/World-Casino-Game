@@ -118,7 +118,7 @@ function completedAge(birthDate: string, now: Date): number {
   return age;
 }
 
-function safeMultiplierCents(value: number, field: string): number {
+export function normalizeCrashMultiplierCents(value: number, field = 'multiplier'): number {
   if (!Number.isFinite(value) || value < 1 || value > 10_000) {
     throw new ApiError(400, 'INVALID_CRASH_MULTIPLIER', 'Nieprawidłowy mnożnik ' + field + '.');
   }
@@ -129,7 +129,7 @@ function safeMultiplierCents(value: number, field: string): number {
   return cents;
 }
 
-function currentMultiplierCents(elapsedMs: number): number {
+export function getCrashMultiplierCents(elapsedMs: number): number {
   return Math.max(100, Math.floor(multiplierAtElapsedMs(Math.max(0, elapsedMs)) * 100 + 1e-8));
 }
 
@@ -293,7 +293,7 @@ export class CrashGameLoop {
 
     const autoCashoutCents = input.autoCashoutMultiplier === undefined
       ? null
-      : safeMultiplierCents(input.autoCashoutMultiplier, 'autoCashoutMultiplier');
+      : normalizeCrashMultiplierCents(input.autoCashoutMultiplier, 'autoCashoutMultiplier');
 
     if (autoCashoutCents !== null && autoCashoutCents < 101) {
       throw new ApiError(400, 'INVALID_CRASH_MULTIPLIER', 'Automatyczny cashout musi wynosić co najmniej 1,01x.');
@@ -454,6 +454,13 @@ export class CrashGameLoop {
         playerDailyLossLimitMinor: controls.dailyLossLimitMinor,
         productDailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor
       });
+
+      // The maximum engine payout is bounded at 10,000x. Reject stakes that
+      // could make a later valid cashout exceed PostgreSQL's safe JS integer.
+      const maximumPossibleBalance = settlement.balanceAfterRoundMinor + input.betMinor * 10_000;
+      if (!Number.isSafeInteger(maximumPossibleBalance)) {
+        throw new ApiError(409, 'CRASH_PAYOUT_RANGE_EXCEEDED', 'Saldo nie pozwala bezpiecznie obsłużyć maksymalnej wypłaty Crash.');
+      }
 
       await tx.update(wallets)
         .set({ balanceMinor: settlement.balanceAfterRoundMinor, updatedAt: now })
@@ -642,12 +649,12 @@ export class CrashGameLoop {
 
       const now = new Date();
       const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
-      const multiplierNowCents = currentMultiplierCents(elapsedMs);
+      const multiplierNowCents = getCrashMultiplierCents(elapsedMs);
       const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
       if (sha256Hex(serverSeed) !== round.serverSeedHash) {
         throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
       }
-      const crashPointCents = safeMultiplierCents(
+      const crashPointCents = normalizeCrashMultiplierCents(
         computeCrashPoint(serverSeed, round.publicSalt),
         'crashPoint'
       );
@@ -826,12 +833,12 @@ export class CrashGameLoop {
         throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
       }
 
-      const crashPointCents = safeMultiplierCents(
+      const crashPointCents = normalizeCrashMultiplierCents(
         computeCrashPoint(serverSeed, round.publicSalt),
         'crashPoint'
       );
       const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
-      const multiplierNowCents = currentMultiplierCents(elapsedMs);
+      const multiplierNowCents = getCrashMultiplierCents(elapsedMs);
       const eligible = await tx.select({
         id: crashBets.id,
         userId: crashBets.userId,
@@ -904,9 +911,9 @@ export class CrashGameLoop {
       }
 
       const crashPoint = computeCrashPoint(serverSeed, round.publicSalt);
-      const crashPointCents = safeMultiplierCents(crashPoint, 'crashPoint');
+      const crashPointCents = normalizeCrashMultiplierCents(crashPoint, 'crashPoint');
       const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
-      if (currentMultiplierCents(elapsedMs) < crashPointCents) return;
+      if (getCrashMultiplierCents(elapsedMs) < crashPointCents) return;
 
       // A coordinator takeover may race with a delayed automatic settlement.
       // Do not close the round while an eligible pre-crash auto-cashout remains.
