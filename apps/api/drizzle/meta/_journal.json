@@ -29,6 +29,13 @@
       "when": 1798416000000,
       "tag": "0003_persistent_play_session",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798502400000,
+      "tag": "0004_delayed_session_limit_increase",
+      "breakpoints": true
     }
   ]
 }
