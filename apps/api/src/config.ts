@@ -38,6 +38,18 @@ if (
   throw new Error('SEED_ENCRYPTION_KEY must be valid base64 encoding of exactly 32 bytes.');
 }
 
+const corsOrigins = parsed.data.CORS_ORIGIN
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+if (
+  corsOrigins.length === 0 ||
+  corsOrigins.some((origin) => origin === '*' || !/^https?:\/\//i.test(origin))
+) {
+  throw new Error('CORS_ORIGIN must contain explicit HTTP(S) origins; wildcard CORS is forbidden.');
+}
+
 const DEFAULT_DEV_JWT_SECRET =
   'neuro-synapse-local-development-jwt-secret-2026-not-for-production';
 const DEFAULT_DEV_SEED_ENCRYPTION_KEY =
@@ -66,18 +78,6 @@ if (parsed.data.NODE_ENV === 'production') {
   if (parsed.data.SEED_ENCRYPTION_KEY === DEFAULT_DEV_SEED_ENCRYPTION_KEY) {
     throw new Error('Production must use a private, independently generated SEED_ENCRYPTION_KEY.');
   }
-}
-
-const corsOrigins = parsed.data.CORS_ORIGIN
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-
-if (
-  corsOrigins.length === 0 ||
-  corsOrigins.some((origin) => origin === '*' || !/^https?:\/\//i.test(origin))
-) {
-  throw new Error('CORS_ORIGIN must contain explicit HTTP(S) origins; wildcard CORS is forbidden.');
 }
 
 const policy = getCompliancePolicy(parsed.data.JURISDICTION_MODE);
