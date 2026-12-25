@@ -1,4 +1,5 @@
 import { buildApp } from './app.ts';
+import { config } from './config.ts';
 import { closeDatabase, pool } from './db/client.ts';
 import { closeRedis, connectRedis } from './infra/redis.ts';
 import { createRealtimeHub } from './realtime/hub.ts';
@@ -39,14 +40,14 @@ async function main(): Promise<void> {
   });
 
   await app.listen({
-    host: process.env.HOST ?? '127.0.0.1',
-    port: Number(process.env.PORT ?? 4000)
+    host: config.HOST,
+    port: config.PORT
   });
 
   app.log.info({
     event: 'api_started',
-    host: process.env.HOST ?? '127.0.0.1',
-    port: Number(process.env.PORT ?? 4000),
+    host: config.HOST,
+    port: config.PORT,
     realtime: true,
     walletCurrency: 'CHIPS',
     realMoneyEnabled: false
