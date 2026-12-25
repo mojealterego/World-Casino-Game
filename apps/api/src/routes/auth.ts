@@ -19,6 +19,7 @@ import {
 } from '../db/schema.ts';
 import { hashPassword, verifyPassword } from '../security/password.ts';
 import { encryptServerSeed } from '../security/seed-vault.ts';
+import { publishSessionRevocations } from '../infra/session-revocation.ts';
 
 function completedAge(birthDate: string, now: Date): number {
   const birth = new Date(birthDate + 'T00:00:00.000Z');
@@ -200,14 +201,25 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
     const sessionExpiresAt = new Date(now.getTime() + sessionLimitMinutes * 60_000);
 
-    const session = await db.transaction(async (tx) => {
-      await tx
+    const sessionState = await db.transaction(async (tx) => {
+      // Serialize concurrent login attempts for one account before replacing
+      // the active session, avoiding a partial-unique-index race.
+      const [lockedUser] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, account.id))
+        .for('update')
+        .limit(1);
+      if (!lockedUser) throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nieprawidłowy e-mail lub hasło.');
+
+      const revokedSessions = await tx
         .update(authSessions)
         .set({ endedAt: now })
         .where(and(
           eq(authSessions.userId, account.id),
           isNull(authSessions.endedAt)
-        ));
+        ))
+        .returning({ id: authSessions.id });
 
       const [createdSession] = await tx.insert(authSessions).values({
         userId: account.id,
@@ -215,12 +227,17 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }).returning({ id: authSessions.id });
 
       if (!createdSession) throw new Error('Auth session insert did not return a row.');
-      return createdSession;
+      return {
+        session: createdSession,
+        revokedSessionIds: revokedSessions.map((row) => row.id)
+      };
     });
+
+    await publishSessionRevocations(sessionState.revokedSessionIds);
 
     const expiresInSeconds = Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1_000);
     const token = app.jwt.sign(
-      { sub: account.id, sid: session.id },
+      { sub: account.id, sid: sessionState.session.id },
       { expiresIn: expiresInSeconds }
     );
     request.log.info({ event: 'account_login', userId: account.id });
@@ -236,14 +253,16 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     preHandler: app.authenticate
   }, async (request, reply) => {
     const now = new Date();
-    await db
+    const revoked = await db
       .update(authSessions)
       .set({ endedAt: now })
       .where(and(
         eq(authSessions.id, request.user.sid),
         eq(authSessions.userId, request.user.sub),
         isNull(authSessions.endedAt)
-      ));
+      ))
+      .returning({ id: authSessions.id });
+    await publishSessionRevocations(revoked.map((row) => row.id));
     return reply.code(204).send();
   });
 
