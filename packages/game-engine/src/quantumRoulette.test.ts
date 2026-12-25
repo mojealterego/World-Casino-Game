@@ -100,7 +100,11 @@ describe('Quantum Roulette deterministic outcome', () => {
     expect(next).not.toEqual(first);
   });
 
-  it('draws between one and five unique Synapse pockets from the 37-pocket wheel', () => {
+  it('draws every supported Synapse count and multiplier without duplicate pockets', () => {
+    const observedCounts = new Set<number>();
+    const observedMultipliers = new Set<number>();
+    const observedPockets = new Set<number>();
+
     for (let nonce = 0; nonce < 500; nonce += 1) {
       const result = drawQuantumRouletteOutcome(SERVER_SEED, CLIENT_SEED, nonce);
       const numbers = result.synapseNumbers.map((entry) => entry.number);
@@ -112,7 +116,15 @@ describe('Quantum Roulette deterministic outcome', () => {
       expect(new Set(numbers).size).toBe(numbers.length);
       expect(numbers.every((number) => Number.isInteger(number) && number >= 0 && number <= 36)).toBe(true);
       expect(result.synapseNumbers.every((entry) => [50, 100, 200, 300, 500].includes(entry.multiplier))).toBe(true);
+
+      observedCounts.add(numbers.length);
+      observedPockets.add(result.pocket);
+      for (const entry of result.synapseNumbers) observedMultipliers.add(entry.multiplier);
     }
+
+    expect([...observedCounts].sort()).toEqual([1, 2, 3, 4, 5]);
+    expect([...observedMultipliers].sort((a, b) => a - b)).toEqual([50, 100, 200, 300, 500]);
+    expect(observedPockets.size).toBe(37);
   });
 });
 
@@ -169,6 +181,63 @@ describe('Quantum Roulette bet settlement', () => {
     expect(result.settlements[0]?.won).toBe(true);
     expect(result.settlements[0]?.multiplierApplied).toBe(30);
     expect(result.settlements[0]?.payoutMinor).toBe(3_000);
+  });
+
+  it('covers winning black/even/low/first-dozen and red/even/high/third-dozen settlements', () => {
+    const blackEven = spinQuantumRoulette(SERVER_SEED, CLIENT_SEED, 68, [
+      { kind: 'BLACK', amountMinor: 100 },
+      { kind: 'RED', amountMinor: 100 },
+      { kind: 'EVEN', amountMinor: 100 },
+      { kind: 'ODD', amountMinor: 100 },
+      { kind: 'LOW', amountMinor: 100 },
+      { kind: 'HIGH', amountMinor: 100 },
+      { kind: 'DOZEN_1', amountMinor: 100 },
+      { kind: 'DOZEN_2', amountMinor: 100 },
+      { kind: 'DOZEN_3', amountMinor: 100 },
+      { kind: 'STRAIGHT', number: 2, amountMinor: 100 },
+    ]);
+
+    expect(blackEven.pocket).toBe(2);
+    expect(blackEven.color).toBe('BLACK');
+    expect(blackEven.settlements.map((settlement) => settlement.won)).toEqual([
+      true, false, true, false, true, false, true, false, false, true,
+    ]);
+    expect(blackEven.settlements.map((settlement) => settlement.multiplierApplied)).toEqual([
+      2, 0, 2, 0, 2, 0, 3, 0, 0, 30,
+    ]);
+
+    const redHigh = spinQuantumRoulette(SERVER_SEED, CLIENT_SEED, 40, [
+      { kind: 'RED', amountMinor: 100 },
+      { kind: 'BLACK', amountMinor: 100 },
+      { kind: 'EVEN', amountMinor: 100 },
+      { kind: 'ODD', amountMinor: 100 },
+      { kind: 'LOW', amountMinor: 100 },
+      { kind: 'HIGH', amountMinor: 100 },
+      { kind: 'DOZEN_1', amountMinor: 100 },
+      { kind: 'DOZEN_2', amountMinor: 100 },
+      { kind: 'DOZEN_3', amountMinor: 100 },
+      { kind: 'STRAIGHT', number: 30, amountMinor: 100 },
+    ]);
+
+    expect(redHigh.pocket).toBe(30);
+    expect(redHigh.color).toBe('RED');
+    expect(redHigh.settlements.map((settlement) => settlement.won)).toEqual([
+      true, false, true, false, false, true, false, false, true, true,
+    ]);
+    expect(redHigh.settlements.map((settlement) => settlement.multiplierApplied)).toEqual([
+      2, 0, 2, 0, 0, 2, 0, 0, 3, 30,
+    ]);
+  });
+
+  it('marks a fully losing spin as not celebration eligible', () => {
+    const result = spinQuantumRoulette(SERVER_SEED, CLIENT_SEED, 0, [
+      { kind: 'STRAIGHT', number: 8, amountMinor: 100 },
+    ]);
+
+    expect(result.pocket).toBe(7);
+    expect(result.totalPayoutMinor).toBe(0);
+    expect(result.netDeltaMinor).toBe(-100);
+    expect(result.celebrationEligible).toBe(false);
   });
 
   it('keeps green zero out of even-money, low/high and dozen bets', () => {
