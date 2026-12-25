@@ -51,6 +51,12 @@ if (parsed.data.NODE_ENV === 'production') {
   if (parsed.data.DATABASE_SSL !== 'true') {
     throw new Error('Production PostgreSQL connections must use verified TLS (DATABASE_SSL=true).');
   }
+  if (!parsed.data.REDIS_URL.startsWith('rediss://')) {
+    throw new Error('Production Redis connections must use TLS (rediss://).');
+  }
+  if (corsOrigins.some((origin) => !origin.startsWith('https://'))) {
+    throw new Error('Production CORS origins must use HTTPS.');
+  }
   if (parsed.data.JWT_SECRET.length < 48) {
     throw new Error('Production JWT_SECRET must contain at least 48 characters.');
   }
