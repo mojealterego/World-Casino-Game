@@ -82,11 +82,13 @@ export function calculateVirtualSettlement(
     throw new ApiError(500, 'INVALID_WALLET_BALANCE', 'Silnik wygenerował nieprawidłowe saldo.');
   }
 
-  const lossDeltaMinor = Math.max(0, -netDeltaMinor);
-  const cumulativeLossMinor = input.dailyLossUsedMinor + lossDeltaMinor;
+  // Track cumulative net loss for the UTC day. A later win offsets prior
+  // losses, while the value is floored at zero and cannot create extra credit.
+  const dailyLossAfterMinor = Math.max(0, input.dailyLossUsedMinor - netDeltaMinor);
+  const lossDeltaMinor = dailyLossAfterMinor - input.dailyLossUsedMinor;
   if (
-    !Number.isSafeInteger(cumulativeLossMinor) ||
-    cumulativeLossMinor > effectiveDailyLossLimitMinor
+    !Number.isSafeInteger(dailyLossAfterMinor) ||
+    dailyLossAfterMinor > effectiveDailyLossLimitMinor
   ) {
     throw new ApiError(403, 'DAILY_LOSS_LIMIT', 'Runda przekroczyłaby dzienny limit ochronny.');
   }
@@ -98,6 +100,7 @@ export function calculateVirtualSettlement(
     balanceAfterStakeMinor,
     balanceAfterRoundMinor,
     lossDeltaMinor,
+    dailyLossAfterMinor,
     effectiveDailyLossLimitMinor,
     dailyLossRemainingMinor
   });
