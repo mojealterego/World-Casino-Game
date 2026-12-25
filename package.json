@@ -1,0 +1,25 @@
+{
+  "name": "neuro-synapse",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@11.0.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm dev:api",
+    "dev:api": "pnpm --filter @neuro/api dev",
+    "dev:mobile": "pnpm --filter @neuro/mobile start",
+    "build": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && pnpm --filter @neuro/api build",
+    "test": "pnpm --filter @neuro/game-engine test",
+    "test:watch": "pnpm --filter @neuro/game-engine test:watch",
+    "test:coverage": "pnpm --filter @neuro/game-engine test:coverage",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @neuro/api db:generate",
+    "db:migrate": "pnpm --filter @neuro/api db:migrate",
+    "db:push": "pnpm --filter @neuro/api db:push"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}
