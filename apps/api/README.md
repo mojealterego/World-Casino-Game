@@ -1,0 +1,115 @@
+# Neuro-Synapse API
+
+Fastify HTTP API and Socket.IO real-time transport for the shared deterministic game engine.
+
+## Runtime boundary
+
+This backend currently supports **virtual NeuroChips only**. Real-money modes are deliberately rejected during configuration because payment processing, KYC/AML, verified geolocation, operator licence checks, cross-operator exclusion checks and jurisdiction-specific integrations are not implemented. Do not remove this startup gate to launch real-money play.
+
+The API does not accept a client-supplied result, balance, nonce, server seed, age or jurisdiction as authoritative data. It obtains the active fairness seed and nonce from PostgreSQL, runs the shared engine on the server and persists the result, wallet ledger, inventory, idempotency response and realtime outbox record in one PostgreSQL transaction.
+
+## Local setup
+
+Run these commands from the repository root with Node 24.x or 26.x and pnpm 11:
+
+```bash
+cp .env.example .env
+pnpm install
+docker compose up -d postgres redis
+pnpm --filter @neuro/api db:migrate
+pnpm dev:api
+```
+
+The example JWT and seed-encryption keys are public local-development values. Production configuration rejects them. Before deploying, generate independent values, for example:
+
+```bash
+openssl rand -base64 48
+openssl rand -base64 32
+```
+
+Set the first value as `JWT_SECRET`, the second as `SEED_ENCRYPTION_KEY`, and set `DATABASE_SSL=true`. Configure a PostgreSQL connection URL that uses verified TLS for production and keep its CA trust chain available to Node.js. Do not expose PostgreSQL or Redis directly to the public internet.
+
+The application loads `.env` from `apps/api` first and then the repository root. Existing process variables take precedence.
+
+## HTTP endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health/live` | Process liveness |
+| GET | `/health/ready` | PostgreSQL and Redis readiness |
+| POST | `/v1/auth/register` | Create a social account, virtual wallet and fairness session |
+| POST | `/v1/auth/login` | Start a new persisted session and revoke the previous one |
+| POST | `/v1/auth/logout` | Revoke the current session |
+| GET | `/v1/me` | Account and virtual wallet |
+| GET | `/v1/fairness` | Active commitment and revealed seeds |
+| POST | `/v1/fairness/client-seed` | Rotate client/server seed session and reveal the prior seed |
+| POST | `/v1/games/neuro-cascade/spin` | Server-resolved Neuro-Cascade round |
+| POST | `/v1/games/quantum-roulette/spin` | Server-resolved Quantum Roulette round |
+| POST | `/v1/games/synapse-crash/auto-bet` | Crash round with server-resolved automatic cash-out only |
+| POST | `/v1/games/neural-cases/open` | Server-resolved case opening and inventory award |
+| GET | `/v1/games/history` | Latest 50 game rounds |
+| GET | `/v1/inventory` | Latest 100 inventory items |
+| GET/PATCH | `/v1/player-controls` | Player limits and self-exclusion |
+
+Every state-changing game request must contain a unique `idempotencyKey`. Reusing the same key with the same operation and request returns the committed response; reusing it for different input returns a conflict.
+
+## Socket.IO contract
+
+Connect using the JWT in the Socket.IO `auth` object:
+
+```ts
+const socket = io(API_URL, {
+  auth: { token },
+  transports: ['websocket', 'polling']
+});
+```
+
+Subscribe to one of the game rooms:
+
+```ts
+socket.emit('game:subscribe', 'neuro-cascade', (ack) => {
+  if (!ack.ok) {
+    // Handle ack.code.
+  }
+});
+```
+
+For `game:result`, the client must first persist the event in its local store and deduplicate by `eventId`, then acknowledge:
+
+```ts
+socket.on('game:result', async (event, acknowledge) => {
+  await persistGameEventOnce(event.eventId, event.result);
+  acknowledge({ eventId: event.eventId, persisted: true });
+});
+```
+
+The transactional outbox retries unacknowledged events. Delivery is at-least-once, not exactly-once; clients must make persistence idempotent. A duplicate event has the same `eventId`. Game results are emitted only to the authenticated user's subscribed game room. The Socket.IO channel is for result/presence delivery, not for wager placement or settlement.
+
+## Database lifecycle
+
+- `pnpm --filter @neuro/api db:generate` creates a migration from schema changes.
+- `pnpm --filter @neuro/api db:migrate` applies committed migrations.
+- `pnpm --filter @neuro/api db:push` is intended for local development only; production changes must use reviewed migrations.
+- Migration history is in `drizzle/`, with one journal entry and one versioned snapshot per migration.
+
+## Checks
+
+From the repository root:
+
+```bash
+pnpm --filter @neuro/shared build
+pnpm --filter @neuro/game-engine build
+pnpm --filter @neuro/api typecheck
+pnpm --filter @neuro/game-engine test
+pnpm --filter @neuro/api test
+pnpm --filter @neuro/api build
+```
+
+The API unit tests cover seed encryption, password hashing, deterministic request hashing and virtual-wallet settlement. Database concurrency and Socket.IO multi-node behavior still require integration tests against ephemeral PostgreSQL and Redis instances.
+
+## Known scope limits
+
+- Synapse Crash exposes automatic cash-out settlement; a continuous server-driven live crash round lifecycle and manual cash-out arbitration are not implemented yet.
+- Daily loss accounting currently uses UTC calendar days. Any regulated deployment needs the relevant jurisdiction's authoritative day boundary and rule set.
+- Game history is capped at 50 recent rounds and inventory at 100 items; cursor pagination is not implemented.
+- Email verification, password recovery, account deletion, audit export, fraud/AML workflows and external player-exclusion integrations are outside this backend increment.
