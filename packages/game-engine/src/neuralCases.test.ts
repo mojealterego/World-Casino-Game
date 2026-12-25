@@ -73,15 +73,20 @@ describe('Neural Cases deterministic opening', () => {
     expect(common.wonItem.itemId).toBe('cs_pulse_1');
     expect(common.chipRewardMinor).toBe(500);
 
-    const mythic = openNeuralCase(SERVER_SEED, CLIENT_SEED, 1, 'CYBER_STARTER');
-    expect(mythic.rollBps).toBe(5_764);
+    const rare = openNeuralCase(SERVER_SEED, CLIENT_SEED, 2, 'QUANTUM_CORE');
+    expect(rare.rollBps).toBe(8_048);
+    expect(rare.wonItem.itemId).toBe('qc_orbit_2');
+    expect(rare.chipRewardMinor).toBe(6_000);
+
+    const epic = openNeuralCase(SERVER_SEED, CLIENT_SEED, 3, 'CYBER_STARTER');
+    expect(epic.rollBps).toBe(9_277);
+    expect(epic.wonItem.itemId).toBe('cs_cortex_3');
+    expect(epic.chipRewardMinor).toBe(2_400);
+
+    const mythic = openNeuralCase(SERVER_SEED, CLIENT_SEED, 275, 'CYBER_STARTER');
+    expect(mythic.rollBps).toBe(9_969);
     expect(mythic.wonItem.itemId).toBe('cs_singularity');
     expect(mythic.chipRewardMinor).toBe(14_000);
-
-    const legendary = openNeuralCase(SERVER_SEED, CLIENT_SEED, 2, 'QUANTUM_CORE');
-    expect(legendary.rollBps).toBe(8_048);
-    expect(legendary.wonItem.itemId).toBe('qc_crown_4');
-    expect(legendary.chipRewardMinor).toBe(25_000);
   });
 
   it('is deterministic for identical inputs and changes with nonce', () => {
