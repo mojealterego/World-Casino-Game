@@ -299,14 +299,12 @@ export class CrashGameLoop {
     }
 
     const activeBets = await db.select({
-      username: users.username,
       betMinor: crashBets.betMinor,
       cashoutCents: crashBets.cashoutCents,
       payoutMinor: crashBets.payoutMinor,
       status: crashBets.status
     })
       .from(crashBets)
-      .innerJoin(users, eq(users.id, crashBets.userId))
       .where(eq(crashBets.roundId, round.id))
       .orderBy(crashBets.placedAt)
       .limit(MAX_BETS_PER_ROUND);
@@ -341,9 +339,11 @@ export class CrashGameLoop {
       countdownMs,
       committedHash: round.commitmentHash,
       publicSalt: round.publicSalt,
-      activeBets: activeBets.map((bet) => {
+      // Never publish account usernames in the global game room. Stable ordering
+      // gives each row a round-local display label without exposing identity.
+      activeBets: activeBets.map((bet, index) => {
         const item: CrashPublicState['activeBets'][number] = {
-          username: bet.username,
+          username: 'Gracz ' + String(index + 1).padStart(2, '0'),
           betMinor: bet.betMinor
         };
         if (bet.cashoutCents !== null) item.cashedOutAt = toPublicMultiplier(bet.cashoutCents);
