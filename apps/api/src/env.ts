@@ -128,8 +128,8 @@ function validateRedisUrl(value: string): URL {
   ) {
     throw new Error('REDIS_URL database path must be a non-negative integer.');
   }
-  if (parsed.hash.length > 0) {
-    throw new Error('REDIS_URL must not contain a fragment.');
+  if (parsed.search.length > 0 || parsed.hash.length > 0) {
+    throw new Error('REDIS_URL query parameters and fragments are not supported.');
   }
   if (parsed.port.length > 0) {
     const port = Number(parsed.port);
