@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { desc, eq } from 'drizzle-orm';
 import {
   CrashBetSchema,
   CrashCashoutSchema,
@@ -15,8 +16,48 @@ import {
 } from '@neuro/game-engine';
 import { executeGameRound } from '../services/game-service.ts';
 import { crashGameLoop } from '../realtime/crashLoop.ts';
+import { db } from '../db/client.ts';
+import { crashBets, crashRounds } from '../db/schema.ts';
 
 export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/v1/games/synapse-crash/history', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const rows = await db.select({
+      betId: crashBets.id,
+      roundNumber: crashRounds.roundNumber,
+      phase: crashRounds.phase,
+      committedHash: crashRounds.serverSeedHash,
+      revealedServerSeed: crashRounds.revealedServerSeed,
+      publicSalt: crashRounds.publicSalt,
+      crashPointCents: crashRounds.crashPointCents,
+      betMinor: crashBets.betMinor,
+      autoCashoutCents: crashBets.autoCashoutCents,
+      cashoutCents: crashBets.cashoutCents,
+      payoutMinor: crashBets.payoutMinor,
+      status: crashBets.status,
+      balanceAfterBetMinor: crashBets.balanceAfterBetMinor,
+      balanceAfterSettlementMinor: crashBets.balanceAfterSettlementMinor,
+      placedAt: crashBets.placedAt,
+      settledAt: crashBets.settledAt
+    })
+      .from(crashBets)
+      .innerJoin(crashRounds, eq(crashRounds.id, crashBets.roundId))
+      .where(eq(crashBets.userId, request.user.sub))
+      .orderBy(desc(crashBets.placedAt))
+      .limit(50);
+
+    return reply.send({
+      bets: rows.map((row) => ({
+        ...row,
+        crashPoint: row.crashPointCents === null ? null : row.crashPointCents / 100,
+        autoCashoutMultiplier: row.autoCashoutCents === null ? null : row.autoCashoutCents / 100,
+        cashoutMultiplier: row.cashoutCents === null ? null : row.cashoutCents / 100
+      }))
+    });
+  });
+
   app.get('/v1/games/synapse-crash/live', {
     preHandler: app.authenticate,
     config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
