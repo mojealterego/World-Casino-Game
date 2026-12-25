@@ -1444,6 +1444,18 @@
         "crash_rounds_phase_fields_valid": {
           "name": "crash_rounds_phase_fields_valid",
           "value": "(\"phase\" = 'CRASHED' AND \"crashed_at\" IS NOT NULL AND \"crash_point_cents\" IS NOT NULL AND \"revealed_server_seed\" IS NOT NULL) OR (\"phase\" <> 'CRASHED' AND \"crashed_at\" IS NULL AND \"crash_point_cents\" IS NULL AND \"revealed_server_seed\" IS NULL)"
+        },
+        "crash_rounds_commitment_hash_hex": {
+          "name": "crash_rounds_commitment_hash_hex",
+          "value": "\"commitment_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "crash_rounds_public_salt_hex": {
+          "name": "crash_rounds_public_salt_hex",
+          "value": "\"public_salt\" ~ '^[0-9a-f]{32}$'"
+        },
+        "crash_rounds_revealed_seed_hex": {
+          "name": "crash_rounds_revealed_seed_hex",
+          "value": "\"revealed_server_seed\" IS NULL OR \"revealed_server_seed\" ~ '^[0-9a-f]{64}$'"
         }
       },
       "isRLSEnabled": false
