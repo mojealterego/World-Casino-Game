@@ -3,8 +3,11 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import { ApiError } from './core/errors.ts';
 import { config } from './config.ts';
+import { db } from './db/client.ts';
+import { authSessions } from './db/schema.ts';
 import { redis } from './infra/redis.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerFairnessRoutes } from './routes/fairness.ts';
@@ -79,6 +82,36 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('authenticate', async (request, reply) => {
     try {
       await request.jwtVerify();
+      const sessionId = request.user.sid;
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        reply.code(401).send({
+          error: {
+            code: 'UNAUTHENTICATED',
+            message: 'Token nie zawiera identyfikatora sesji.'
+          }
+        });
+        return;
+      }
+
+      const [session] = await db
+        .select({ id: authSessions.id })
+        .from(authSessions)
+        .where(and(
+          eq(authSessions.id, sessionId),
+          eq(authSessions.userId, request.user.sub),
+          isNull(authSessions.endedAt),
+          gt(authSessions.expiresAt, new Date())
+        ))
+        .limit(1);
+
+      if (!session) {
+        reply.code(401).send({
+          error: {
+            code: 'SESSION_EXPIRED',
+            message: 'Sesja wygasła lub została unieważniona.'
+          }
+        });
+      }
     } catch {
       reply.code(401).send({
         error: {
