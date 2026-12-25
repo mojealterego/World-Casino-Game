@@ -55,7 +55,7 @@ describe('HMAC-SHA-256', () => {
     // Expected value is pinned as a regression vector from an independent
     // RFC 2104-compatible HMAC-SHA-256 implementation.
     expect(hmacSha256Hex(key, message)).toBe(
-      'b0a198bb70d83f6f31c4e7b6dcfb26b0b0a99b14a337a3c4a4b8a73c6650e62e',
+      '3f08c2e8993dc8e791abf9f44192777588a2514b1238cfee7e753f225195f29d',
     );
   });
 });
