@@ -159,6 +159,8 @@ export const playerControls = pgTable(
     requestedDailyLossLimitMinor: bigint('requested_daily_loss_limit_minor', { mode: 'number' }),
     limitIncreaseAvailableAt: timestamp('limit_increase_available_at', { withTimezone: true }),
     sessionLimitMinutes: integer('session_limit_minutes').notNull().default(240),
+    playSessionStartedAt: timestamp('play_session_started_at', { withTimezone: true }).notNull().defaultNow(),
+    lastActivityAt: timestamp('last_activity_at', { withTimezone: true }).notNull().defaultNow(),
     selfExcludedUntil: timestamp('self_excluded_until', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
   },
