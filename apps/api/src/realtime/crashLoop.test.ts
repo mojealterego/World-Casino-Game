@@ -102,7 +102,7 @@ describe('live crash provably-fair commitment', () => {
 
   it('commits to the protocol version, server seed and public salt', () => {
     const expected = computeLiveCrashCommitmentHash(serverSeed, publicSalt);
-    expect(expected).toMatch(/^[0-9a-f]{64}$/);
+    expect(expected).toBe('0427245e4a575e97613b1c066dc2c215aa6cf63d30afd33fa1cdb31c0618a684');
     expect(computeLiveCrashCommitmentHash(serverSeed, publicSalt)).toBe(expected);
   });
 
