@@ -131,6 +131,25 @@ export const idempotencyRecords = pgTable(
   ]
 );
 
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index('auth_sessions_user_expiry_idx').on(table.userId, table.expiresAt),
+    uniqueIndex('auth_sessions_one_active_per_user')
+      .on(table.userId)
+      .where(sql`ended_at IS NULL`),
+    check('auth_sessions_expiry_after_creation', sql.raw('"expires_at" > "created_at"'))
+  ]
+);
+
 export const playerControls = pgTable(
   'player_controls',
   {
@@ -139,7 +158,6 @@ export const playerControls = pgTable(
     requestedDailyLossLimitMinor: bigint('requested_daily_loss_limit_minor', { mode: 'number' }),
     limitIncreaseAvailableAt: timestamp('limit_increase_available_at', { withTimezone: true }),
     sessionLimitMinutes: integer('session_limit_minutes').notNull().default(240),
-    sessionStartedAt: timestamp('session_started_at', { withTimezone: true }).notNull().defaultNow(),
     selfExcludedUntil: timestamp('self_excluded_until', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
   },
@@ -191,6 +209,7 @@ export const schema = {
   ledgerEntries,
   idempotencyRecords,
   playerControls,
+  authSessions,
   playerDailyMetrics,
   playerInventory
 };
