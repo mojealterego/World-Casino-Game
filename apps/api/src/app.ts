@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -15,6 +16,8 @@ import { registerGameRoutes } from './routes/games.ts';
 import { registerHealthRoutes } from './routes/health.ts';
 import { registerHistoryRoutes } from './routes/history.ts';
 import { registerPlayerControlRoutes } from './routes/player-controls.ts';
+import { registerMetricsRoutes } from './routes/metrics.ts';
+import { apiMetrics } from './observability/metrics.ts';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -63,6 +66,19 @@ export async function buildApp(): Promise<FastifyInstance> {
       allowedIss: 'neuro-synapse-api',
       requiredClaims: ['sub']
     }
+  });
+
+  const requestStartTimes = new WeakMap<object, number>();
+  app.addHook('onRequest', async (request) => {
+    requestStartTimes.set(request, performance.now());
+  });
+  app.addHook('onResponse', async (request, reply) => {
+    const startedAt = requestStartTimes.get(request);
+    if (startedAt === undefined) return;
+
+    const route = request.routeOptions.url ?? 'unmatched';
+    apiMetrics.record(route, reply.statusCode, Math.max(0, performance.now() - startedAt));
+    requestStartTimes.delete(request);
   });
 
   await app.register(rateLimit, {
@@ -187,6 +203,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerGameRoutes(app);
   await registerHistoryRoutes(app);
   await registerPlayerControlRoutes(app);
+  await registerMetricsRoutes(app);
 
   return app;
 }
