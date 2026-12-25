@@ -1479,6 +1479,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "metric_date": {
+          "name": "metric_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
         "bet_minor": {
           "name": "bet_minor",
           "type": "bigint",
