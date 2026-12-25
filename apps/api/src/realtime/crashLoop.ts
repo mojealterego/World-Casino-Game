@@ -1,10 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Server as SocketServer } from 'socket.io';
 import {
   and,
   count,
+  desc,
   eq,
-  gt,
   isNull,
   lt,
   lte
@@ -242,8 +241,8 @@ export class CrashGameLoop {
     })
       .from(crashRounds)
       .where(eq(crashRounds.phase, 'CRASHED'))
-      .orderBy(crashRounds.roundNumber)
-      .limit(100);
+      .orderBy(desc(crashRounds.roundNumber))
+      .limit(12);
 
     const history = historyRows.slice(-12).reverse().map((entry) => ({
       roundNumber: entry.roundNumber,
@@ -436,12 +435,11 @@ export class CrashGameLoop {
         throw new ApiError(409, 'CRASH_ROUND_FULL', 'Limit zakładów w tej rundzie został osiągnięty.');
       }
 
-      const metricDate = now.toISOString().slice(0, 10);
       const [dailyMetric] = await tx.select()
         .from(playerDailyMetrics)
         .where(and(
           eq(playerDailyMetrics.userId, input.userId),
-          eq(playerDailyMetrics.metricDate, metricDate)
+          eq(playerDailyMetrics.metricDate, bet.metricDate)
         ))
         .for('update')
         .limit(1);
@@ -493,6 +491,7 @@ export class CrashGameLoop {
         userId: input.userId,
         idempotencyKey: input.idempotencyKey,
         requestHash,
+        metricDate,
         betMinor: input.betMinor,
         autoCashoutCents,
         payoutMinor: 0,
@@ -735,7 +734,11 @@ export class CrashGameLoop {
     if (!this.running) return;
     this.timer = setTimeout(() => {
       this.tickInFlight = this.runTick()
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          console.error('Crash coordinator tick failed', {
+            errorName: error instanceof Error ? error.name : 'UnknownError'
+          });
+        })
         .finally(() => {
           this.tickInFlight = null;
           this.schedule(TICK_INTERVAL_MS);
