@@ -4,6 +4,7 @@ import { env } from './src/env.ts';
 const databaseUrl = new URL(env.DATABASE_URL);
 const database = decodeURIComponent(databaseUrl.pathname.replace(/^\/+/, ''));
 const port = databaseUrl.port.length > 0 ? Number(databaseUrl.port) : 5432;
+const host = databaseUrl.hostname.replace(/^\[|\]$/g, '');
 
 export default defineConfig({
   schema: './src/db/schema.ts',
@@ -11,7 +12,7 @@ export default defineConfig({
   dialect: 'postgresql',
   strict: true,
   dbCredentials: {
-    host: databaseUrl.hostname,
+    host,
     port,
     user: decodeURIComponent(databaseUrl.username),
     password: decodeURIComponent(databaseUrl.password),
