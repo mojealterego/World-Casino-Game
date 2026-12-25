@@ -28,7 +28,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       betId: crashBets.id,
       roundNumber: crashRounds.roundNumber,
       phase: crashRounds.phase,
-      committedHash: crashRounds.serverSeedHash,
+      committedHash: crashRounds.commitmentHash,
       revealedServerSeed: crashRounds.revealedServerSeed,
       publicSalt: crashRounds.publicSalt,
       crashPointCents: crashRounds.crashPointCents,
