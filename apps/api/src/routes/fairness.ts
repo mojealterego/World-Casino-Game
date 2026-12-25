@@ -76,6 +76,19 @@ export async function registerFairnessRoutes(app: FastifyInstance): Promise<void
     const now = new Date();
 
     const rotation = await db.transaction(async (tx) => {
+      // Match the global lock order used by game settlement and auth:
+      // lock the account row before the active fairness-session row.
+      const [account] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, request.user.sub))
+        .for('update')
+        .limit(1);
+
+      if (!account) {
+        throw new ApiError(404, 'ACCOUNT_NOT_FOUND', 'Konto nie istnieje.');
+      }
+
       const [oldSession] = await tx
         .select()
         .from(seedSessions)
