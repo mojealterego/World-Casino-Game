@@ -908,6 +908,18 @@ export class CrashGameLoop {
       const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
       if (currentMultiplierCents(elapsedMs) < crashPointCents) return;
 
+      // A coordinator takeover may race with a delayed automatic settlement.
+      // Do not close the round while an eligible pre-crash auto-cashout remains.
+      const pendingAutoCashout = await tx.select({ id: crashBets.id })
+        .from(crashBets)
+        .where(and(
+          eq(crashBets.roundId, round.id),
+          eq(crashBets.status, 'PLACED'),
+          lt(crashBets.autoCashoutCents, crashPointCents)
+        ))
+        .limit(1);
+      if (pendingAutoCashout.length > 0) return;
+
       await tx.update(crashRounds)
         .set({
           phase: 'CRASHED',
