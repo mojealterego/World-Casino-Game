@@ -19,6 +19,7 @@ import {
   isAgeEligible
 } from '@neuro/shared';
 import { ApiError } from '../core/errors.ts';
+import { calculateCompletedAge } from '../core/age.ts';
 import { calculateVirtualSettlement } from '../core/settlement.ts';
 import { createRequestHash } from '../core/request-hash.ts';
 import { resolvePlaySession } from '../core/play-session.ts';
@@ -103,21 +104,6 @@ const MAX_BETS_PER_ROUND = 500;
 const MAX_CRASH_CENTS = 1_000_000;
 const CRASH_ROOM = 'game:synapse-crash';
 
-function completedAge(birthDate: string, now: Date): number {
-  const birth = new Date(birthDate + 'T00:00:00.000Z');
-  if (Number.isNaN(birth.getTime()) || birth.getTime() > now.getTime()) {
-    throw new ApiError(400, 'INVALID_BIRTH_DATE', 'Nieprawidłowa data urodzenia.');
-  }
-
-  let age = now.getUTCFullYear() - birth.getUTCFullYear();
-  if (
-    now.getUTCMonth() < birth.getUTCMonth() ||
-    (now.getUTCMonth() === birth.getUTCMonth() && now.getUTCDate() < birth.getUTCDate())
-  ) {
-    age -= 1;
-  }
-  return age;
-}
 
 export function normalizeCrashMultiplierCents(value: number, field = 'multiplier'): number {
   if (!Number.isFinite(value) || value < 1 || value > 10_000) {
@@ -412,7 +398,7 @@ export class CrashGameLoop {
         };
       }
 
-      const age = completedAge(user.birthDate, now);
+      const age = calculateCompletedAge(user.birthDate, now);
       if (!isAgeEligible(config.compliancePolicy, age)) {
         throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
       }
