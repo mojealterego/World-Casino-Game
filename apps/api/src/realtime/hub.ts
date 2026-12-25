@@ -8,6 +8,7 @@ import { db } from '../db/client.ts';
 import { authSessions, realtimeOutbox } from '../db/schema.ts';
 import { redis } from '../infra/redis.ts';
 import { SESSION_REVOCATION_CHANNEL } from '../infra/session-revocation.ts';
+import type { CrashPublicState } from './crashLoop.ts';
 
 type ClientToServerEvents = {
   'client:ping': (ack: (payload: { serverTimeMs: number; sequence: number }) => void) => void;
@@ -18,6 +19,7 @@ type ClientToServerEvents = {
 };
 
 type ServerToClientEvents = {
+  'crash:state': (payload: CrashPublicState) => void;
   'server:clock': (payload: {
     serverTimeMs: number;
     monotonicElapsedMs: number;
@@ -95,9 +97,9 @@ export type RealtimeHub = {
 };
 
 /**
- * Authenticated Socket.IO transport. It exposes presence, room subscription
- * and a server clock only; clients cannot submit bets or settlement commands
- * over an untrusted real-time channel.
+ * Authenticated Socket.IO transport. It exposes presence, public live-game
+ * state, result delivery and a server clock. Wagers and settlements remain
+ * authenticated HTTP commands; clients cannot settle through Socket.IO.
  */
 export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeHub> {
   const pubClient = redis.duplicate();
@@ -277,6 +279,7 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
           ack({ ok: false, code: 'RATE_LIMITED' });
           return;
         }
+        await socket.join('game:' + game);
         await socket.join('session:' + socket.data.sessionId + ':game:' + game);
         ack({ ok: true });
       } catch {
