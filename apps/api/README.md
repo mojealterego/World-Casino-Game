@@ -29,7 +29,7 @@ openssl rand -base64 32
 
 Set the first value as `JWT_SECRET`, the second as `SEED_ENCRYPTION_KEY`, and set `DATABASE_SSL=true`. Configure a PostgreSQL connection URL that uses verified TLS for production and keep its CA trust chain available to Node.js. Do not expose PostgreSQL or Redis directly to the public internet.
 
-The application loads `.env` from `apps/api` first and then the repository root. Existing process variables take precedence.
+The application loads `.env` from `apps/api` first and then the repository root. Existing process variables take precedence. Set an independent `METRICS_TOKEN` of at least 32 characters to enable `/internal/metrics`; otherwise the endpoint is hidden (404).
 
 ## HTTP endpoints
 
@@ -37,6 +37,7 @@ The application loads `.env` from `apps/api` first and then the repository root.
 |---|---|---|
 | GET | `/health/live` | Process liveness |
 | GET | `/health/ready` | PostgreSQL and Redis readiness |
+| GET | `/internal/metrics` | Aggregate API latency p50/p95/p99, event-loop delay, memory and dependency-pool metrics (requires `x-metrics-token`) |
 | POST | `/v1/auth/register` | Create a social account, virtual wallet and fairness session |
 | POST | `/v1/auth/login` | Start a new persisted session and revoke the previous one |
 | POST | `/v1/auth/logout` | Revoke the current session |
@@ -111,5 +112,6 @@ The API unit tests cover seed encryption, password hashing, deterministic reques
 
 - Synapse Crash exposes automatic cash-out settlement; a continuous server-driven live crash round lifecycle and manual cash-out arbitration are not implemented yet.
 - Daily loss accounting currently uses UTC calendar days. Any regulated deployment needs the relevant jurisdiction's authoritative day boundary and rule set.
+- Continuous play time is persisted independently of JWT sessions. Re-login does not reset the clock; it resets only after 15 minutes without a successful game round.
 - Game history is capped at 50 recent rounds and inventory at 100 items; cursor pagination is not implemented.
 - Email verification, password recovery, account deletion, audit export, fraud/AML workflows and external player-exclusion integrations are outside this backend increment.
