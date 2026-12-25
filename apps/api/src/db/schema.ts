@@ -281,6 +281,8 @@ export const crashBets = pgTable(
     autoCashoutCents: integer('auto_cashout_cents'),
     cashoutCents: integer('cashout_cents'),
     payoutMinor: bigint('payout_minor', { mode: 'number' }).notNull().default(0),
+    balanceAfterBetMinor: bigint('balance_after_bet_minor', { mode: 'number' }).notNull(),
+    balanceAfterSettlementMinor: bigint('balance_after_settlement_minor', { mode: 'number' }),
     status: varchar('status', { length: 12 }).notNull().default('PLACED'),
     placedAt: timestamp('placed_at', { withTimezone: true }).notNull().defaultNow(),
     settledAt: timestamp('settled_at', { withTimezone: true })
