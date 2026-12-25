@@ -32,7 +32,8 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
         }
       });
     }
-    if (parsed.data.autoCashoutMultiplier === undefined) {
+    const autoCashoutMultiplier = parsed.data.autoCashoutMultiplier;
+    if (autoCashoutMultiplier === undefined) {
       return reply.code(400).send({
         error: {
           code: 'AUTO_CASHOUT_REQUIRED',
@@ -50,14 +51,14 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       idempotencyKey: input.idempotencyKey,
       request: {
         betMinor: input.betMinor,
-        autoCashoutMultiplier: input.autoCashoutMultiplier
+        autoCashoutMultiplier
       },
       execute: ({ serverSeed, serverSeedHash, clientSeed, nonce }) => {
         const publicSalt = clientSeed + ':' + nonce;
         const crashPoint = computeCrashPoint(serverSeed, publicSalt);
-        const cashedOut = input.autoCashoutMultiplier < crashPoint;
+        const cashedOut = autoCashoutMultiplier < crashPoint;
         const payoutMinor = cashedOut
-          ? calculateCrashPayoutMinor(input.betMinor, input.autoCashoutMultiplier)
+          ? calculateCrashPayoutMinor(input.betMinor, autoCashoutMultiplier)
           : 0;
 
         return {
@@ -71,7 +72,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
             nonce,
             publicSalt,
             crashPoint,
-            autoCashoutMultiplier: input.autoCashoutMultiplier,
+            autoCashoutMultiplier,
             cashedOut,
             declaredRtpPct: 98
           }
