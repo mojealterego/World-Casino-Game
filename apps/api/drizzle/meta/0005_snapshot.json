@@ -1347,12 +1347,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "server_seed_hash": {
-          "name": "server_seed_hash",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": true
-        },
         "revealed_server_seed": {
           "name": "revealed_server_seed",
           "type": "text",
@@ -1389,6 +1383,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "commitment_hash": {
+          "name": "commitment_hash",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {
