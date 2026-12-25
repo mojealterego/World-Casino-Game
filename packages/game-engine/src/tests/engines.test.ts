@@ -79,7 +79,8 @@ describe('Quantum Pulse Roulette V1', () => {
 
     const partialResult = spinQuantumRoulette(TEST_SERVER_SEED, TEST_CLIENT_SEED, 1, [
       { kind: 'RED', amountMinor: 1_000 },
-      { kind: 'ODD', amountMinor: 2_000 },
+      { kind: 'ODD', amountMinor: 1_000 },
+      { kind: 'EVEN', amountMinor: 1_000 },
     ]);
 
     expect(partialResult.pocket).toBe(17);
