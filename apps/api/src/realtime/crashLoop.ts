@@ -488,6 +488,12 @@ export class CrashGameLoop {
       if (playSession.expired) {
         throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
       }
+      if (
+        now.getTime() - controls.lastActivityAt.getTime() <
+        config.compliancePolicy.minSpinIntervalMs
+      ) {
+        throw new ApiError(429, 'GAME_COOLDOWN', 'Odczekaj przed rozpoczęciem kolejnej rundy.');
+      }
 
       const [sameRoundBet] = await tx.select({ id: crashBets.id })
         .from(crashBets)
