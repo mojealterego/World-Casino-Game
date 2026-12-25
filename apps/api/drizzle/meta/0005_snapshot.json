@@ -1504,6 +1504,18 @@
           "notNull": true,
           "default": 0
         },
+        "balance_after_bet_minor": {
+          "name": "balance_after_bet_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "balance_after_settlement_minor": {
+          "name": "balance_after_settlement_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "status": {
           "name": "status",
           "type": "varchar(12)",
