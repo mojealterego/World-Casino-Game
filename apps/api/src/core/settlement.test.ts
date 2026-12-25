@@ -89,7 +89,7 @@ describe('virtual wallet settlement', () => {
     expect(() => calculateVirtualSettlement({
       ...DEFAULT_INPUT,
       balanceMinor: Number.MAX_SAFE_INTEGER,
-      payoutMinor: 10
+      payoutMinor: 2_000
     })).toThrowError(expect.objectContaining({ code: 'INVALID_WALLET_BALANCE' }));
   });
 
