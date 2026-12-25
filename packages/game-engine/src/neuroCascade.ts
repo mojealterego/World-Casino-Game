@@ -115,7 +115,9 @@ export interface CascadeSpinResult {
   readonly payoutMinor: number;
   readonly netDeltaMinor: number;
   readonly outcomeTier: EthicalOutcomeTier;
+  /** Economic win indicator only; UI must also enforce the active policy's ldwCelebrationAllowed flag. */
   readonly celebrationEligible: boolean;
+  /** Product declaration only; not a verified mathematical RTP result. */
   readonly declaredRtpPct: number;
 }
 
