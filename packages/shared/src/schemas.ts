@@ -151,6 +151,12 @@ export const CrashBetSchema = z
   })
   .strict();
 
+export const CrashCashoutSchema = z
+  .object({
+    betId: z.uuid(),
+  })
+  .strict();
+
 export const RotateSeedSchema = z
   .object({
     // Keep the seed exact: changing whitespace would change the PF commitment.
