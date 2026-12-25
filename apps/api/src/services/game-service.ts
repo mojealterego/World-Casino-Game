@@ -5,6 +5,7 @@ import {
 } from '@neuro/shared';
 import { sha256Hex } from '@neuro/game-engine';
 import { ApiError } from '../core/errors.ts';
+import { calculateCompletedAge } from '../core/age.ts';
 import { createRequestHash } from '../core/request-hash.ts';
 import { calculateVirtualSettlement } from '../core/settlement.ts';
 import { resolvePlaySession } from '../core/play-session.ts';
@@ -70,19 +71,6 @@ export type GameResponse = {
   result: Record<string, unknown>;
 };
 
-function completedAge(birthDate: string, now: Date): number {
-  const birth = new Date(birthDate + 'T00:00:00.000Z');
-  if (Number.isNaN(birth.getTime()) || birth.getTime() > now.getTime()) {
-    throw new ApiError(400, 'INVALID_BIRTH_DATE', 'Nieprawidłowa data urodzenia.');
-  }
-
-  let age = now.getUTCFullYear() - birth.getUTCFullYear();
-  const birthdayHasPassed =
-    now.getUTCMonth() > birth.getUTCMonth() ||
-    (now.getUTCMonth() === birth.getUTCMonth() && now.getUTCDate() >= birth.getUTCDate());
-  if (!birthdayHasPassed) age -= 1;
-  return age;
-}
 
 function toJsonRecord(value: Record<string, unknown>): Record<string, unknown> {
   const serialized = JSON.stringify(value);
@@ -170,7 +158,7 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
     }
     const now = decisionAt;
     const metricDate = now.toISOString().slice(0, 10);
-    const ageYears = completedAge(user.birthDate, now);
+    const ageYears = calculateCompletedAge(user.birthDate, now);
     if (!isAgeEligible(config.compliancePolicy, ageYears)) {
       throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
     }
