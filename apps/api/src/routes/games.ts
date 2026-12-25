@@ -26,6 +26,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   }, async (request, reply) => {
     const rows = await db.select({
       betId: crashBets.id,
+      protocolVersion: crashRounds.protocolVersion,
       roundNumber: crashRounds.roundNumber,
       phase: crashRounds.phase,
       committedHash: crashRounds.commitmentHash,
