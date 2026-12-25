@@ -44,6 +44,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     const input = parsed.data;
     const response = await executeGameRound({
       userId: request.user.sub,
+      sessionId: request.user.sid,
       operation: 'SYNAPSE_CRASH_AUTO_BET',
       gameType: 'SYNAPSE_CRASH',
       idempotencyKey: input.idempotencyKey,
@@ -102,6 +103,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     const input = parsed.data;
     const response = await executeGameRound({
       userId: request.user.sub,
+      sessionId: request.user.sid,
       operation: 'NEURO_CASCADE_SPIN',
       gameType: 'NEURO_CASCADE',
       idempotencyKey: input.idempotencyKey,
@@ -141,6 +143,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     const input = parsed.data;
     const response = await executeGameRound({
       userId: request.user.sub,
+      sessionId: request.user.sid,
       operation: 'QUANTUM_ROULETTE_SPIN',
       gameType: 'QUANTUM_ROULETTE',
       idempotencyKey: input.idempotencyKey,
@@ -180,6 +183,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     const input = parsed.data;
     const response = await executeGameRound({
       userId: request.user.sub,
+      sessionId: request.user.sid,
       operation: 'NEURAL_CASE_OPEN',
       gameType: 'NEURAL_CASES',
       idempotencyKey: input.idempotencyKey,
