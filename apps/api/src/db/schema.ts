@@ -202,6 +202,27 @@ export const playerInventory = pgTable(
   ]
 );
 
+export const realtimeOutbox = pgTable(
+  'realtime_outbox',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 64 }).notNull(),
+    payload: jsonb('payload').notNull().$type<Record<string, unknown>>(),
+    attempts: integer('attempts').notNull().default(0),
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    lastError: varchar('last_error', { length: 96 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index('realtime_outbox_pending_idx').on(table.processedAt, table.availableAt, table.createdAt),
+    index('realtime_outbox_user_created_idx').on(table.userId, table.createdAt),
+    check('realtime_outbox_attempts_non_negative', sql.raw('"attempts" >= 0'))
+  ]
+);
+
 export const schema = {
   users,
   wallets,
@@ -212,5 +233,6 @@ export const schema = {
   playerControls,
   authSessions,
   playerDailyMetrics,
-  playerInventory
+  playerInventory,
+  realtimeOutbox
 };
