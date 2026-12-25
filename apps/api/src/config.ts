@@ -1,0 +1,70 @@
+import 'dotenv/config';
+import { z } from 'zod';
+import { getCompliancePolicy } from '@neuro/shared';
+
+const EnvironmentSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  HOST: z.string().trim().min(1).default('127.0.0.1'),
+  PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
+  DATABASE_URL: z.string().url(),
+  REDIS_URL: z.string().url(),
+  JWT_SECRET: z.string().min(32),
+  SEED_ENCRYPTION_KEY: z.string().min(1),
+  CORS_ORIGIN: z.string().default('http://localhost:8081,http://localhost:19006'),
+  JURISDICTION_MODE: z.enum(['SOCIAL_GLOBAL', 'UKGC_2026', 'GGL_DE', 'MGA_EU']).default('SOCIAL_GLOBAL'),
+  INITIAL_VIRTUAL_CHIPS: z.coerce.number().int().min(0).max(10_000_000).default(100_000),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info')
+});
+
+const parsed = EnvironmentSchema.safeParse(process.env);
+if (!parsed.success) {
+  const details = parsed.error.issues
+    .map((issue) => String(issue.path.join('.')) + ': ' + issue.message)
+    .join('; ');
+  throw new Error('Invalid API environment: ' + details);
+}
+
+const seedEncryptionKey = Buffer.from(parsed.data.SEED_ENCRYPTION_KEY, 'base64');
+if (
+  seedEncryptionKey.length !== 32 ||
+  seedEncryptionKey.toString('base64').replace(/=+$/, '') !== parsed.data.SEED_ENCRYPTION_KEY.replace(/=+$/, '')
+) {
+  throw new Error('SEED_ENCRYPTION_KEY must be valid base64 encoding of exactly 32 bytes.');
+}
+
+if (parsed.data.JWT_SECRET.startsWith('CHANGE_ME_')) {
+  throw new Error('JWT_SECRET is a public example value; generate a private secret before starting the API.');
+}
+if (parsed.data.NODE_ENV === 'production' && parsed.data.JWT_SECRET.length < 48) {
+  throw new Error('Production JWT_SECRET must contain at least 48 characters.');
+}
+
+const corsOrigins = parsed.data.CORS_ORIGIN
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+if (
+  corsOrigins.length === 0 ||
+  corsOrigins.some((origin) => origin === '*' || !/^https?:\/\//i.test(origin))
+) {
+  throw new Error('CORS_ORIGIN must contain explicit HTTP(S) origins; wildcard CORS is forbidden.');
+}
+
+const policy = getCompliancePolicy(parsed.data.JURISDICTION_MODE);
+if (policy.realMoneyEnabled) {
+  throw new Error(
+    'Jurisdiction ' + policy.mode +
+    ' enables real-money play, but payment, KYC/AML, geolocation, exclusion and regulatory integrations are not implemented. API startup is blocked.'
+  );
+}
+
+export const config = Object.freeze({
+  ...parsed.data,
+  seedEncryptionKey,
+  corsOrigins: Object.freeze(corsOrigins),
+  compliancePolicy: policy,
+  isProduction: parsed.data.NODE_ENV === 'production'
+});
+
+export type ApiConfig = typeof config;
