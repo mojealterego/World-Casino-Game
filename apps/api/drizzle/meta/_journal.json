@@ -43,6 +43,13 @@
       "when": 1798588800000,
       "tag": "0005_live_crash",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798675200000,
+      "tag": "0006_ledger_reference",
+      "breakpoints": true
     }
   ]
 }
