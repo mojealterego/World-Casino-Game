@@ -299,7 +299,7 @@ export class CrashGameLoop {
       .orderBy(desc(crashRounds.roundNumber))
       .limit(12);
 
-    const history = historyRows.slice(-12).reverse().map((entry) => ({
+    const history = historyRows.map((entry) => ({
       roundNumber: entry.roundNumber,
       crashPoint: (entry.crashPointCents ?? 100) / 100,
       serverSeed: entry.revealedServerSeed ?? '',
