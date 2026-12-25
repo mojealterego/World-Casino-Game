@@ -6,7 +6,6 @@ export const CRASH_GROWTH_RATE_PER_SEC = 0.065;
 export const CRASH_DECLARED_RTP_PCT = (1 - CRASH_DEFAULT_HOUSE_EDGE) * 100;
 export const CRASH_MAX_BET_MINOR = 100_000;
 
-const HMAC_HEX_LENGTH = 64;
 const H52_RANGE = 2 ** 52;
 const MULTIPLIER_DECIMALS = 100;
 
@@ -186,7 +185,3 @@ export function getCrashDeclaredRtpPct(houseEdge = CRASH_DEFAULT_HOUSE_EDGE): nu
   return Number(((1 - houseEdge) * 100).toFixed(2));
 }
 
-/** Runtime invariant for the expected HMAC output format. */
-export function isValidCrashHmac(value: string): boolean {
-  return value.length === HMAC_HEX_LENGTH && /^[a-f0-9]{64}$/i.test(value);
-}
