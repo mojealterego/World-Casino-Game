@@ -47,14 +47,14 @@ describe('Neural Cases catalogue and disclosed odds', () => {
     }
   });
 
-  it('calculates the 10.97x expected virtual reward in each case', () => {
-    expect(getExpectedCaseRewardMinor('CYBER_STARTER')).toBe(10_970);
-    expect(getExpectedCaseRewardMinor('QUANTUM_CORE')).toBe(54_850);
-    expect(getExpectedCaseRewardMinor('APEX_VAULT')).toBe(219_400);
+  it('calculates the 1.097x expected virtual reward in each case', () => {
+    expect(getExpectedCaseRewardMinor('CYBER_STARTER')).toBe(1_097);
+    expect(getExpectedCaseRewardMinor('QUANTUM_CORE')).toBe(5_485);
+    expect(getExpectedCaseRewardMinor('APEX_VAULT')).toBe(21_940);
 
     for (const definition of Object.values(NEURAL_CASES)) {
       expect(getExpectedCaseRewardMinor(definition.caseId) / definition.priceMinor).toBeCloseTo(
-        10.97,
+        1.097,
         12,
       );
     }
