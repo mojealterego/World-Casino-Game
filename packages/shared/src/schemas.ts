@@ -154,6 +154,7 @@ export const CrashBetSchema = z
 export const CrashCashoutSchema = z
   .object({
     betId: z.uuid(),
+    cashoutToken: z.string().min(20).max(4_096),
   })
   .strict();
 
