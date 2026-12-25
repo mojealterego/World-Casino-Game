@@ -112,17 +112,33 @@ function validateDatabaseUrl(value: string): void {
   }
 }
 
-function validateRedisUrl(value: string): void {
+function validateRedisUrl(value: string): URL {
   const parsed = new URL(value);
   if (parsed.protocol !== 'redis:' && parsed.protocol !== 'rediss:') {
     throw new Error('REDIS_URL must use the redis:// or rediss:// scheme.');
   }
-  if (!parsed.hostname || parsed.pathname !== '/' && parsed.pathname.length === 0) {
-    throw new Error('REDIS_URL must include a Redis host and a valid database path.');
+  if (!parsed.hostname) {
+    throw new Error('REDIS_URL must include a Redis host.');
+  }
+
+  const databasePath = parsed.pathname.replace(/^\/+/, '');
+  if (
+    databasePath.length > 0 &&
+    (!/^\d+$/.test(databasePath) || !Number.isSafeInteger(Number(databasePath)))
+  ) {
+    throw new Error('REDIS_URL database path must be a non-negative integer.');
   }
   if (parsed.hash.length > 0) {
     throw new Error('REDIS_URL must not contain a fragment.');
   }
+  if (parsed.port.length > 0) {
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new Error('REDIS_URL contains an invalid port.');
+    }
+  }
+
+  return parsed;
 }
 
 export function parseEnvironment(source: NodeJS.ProcessEnv = process.env) {
@@ -136,7 +152,7 @@ export function parseEnvironment(source: NodeJS.ProcessEnv = process.env) {
 
   const data = parsed.data;
   validateDatabaseUrl(data.DATABASE_URL);
-  validateRedisUrl(data.REDIS_URL);
+  const redisUrl = validateRedisUrl(data.REDIS_URL);
 
   const seedEncryptionKey = Buffer.from(data.SEED_ENCRYPTION_KEY, 'base64');
   if (
@@ -158,7 +174,7 @@ export function parseEnvironment(source: NodeJS.ProcessEnv = process.env) {
     if (!source.DATABASE_URL?.trim()) {
       throw new Error('DATABASE_URL must be explicitly configured in production.');
     }
-    if (!source.REDIS_URL?.trim() || !data.REDIS_URL.startsWith('rediss://')) {
+    if (!source.REDIS_URL?.trim() || redisUrl.protocol !== 'rediss:') {
       throw new Error('Production Redis connections must use an explicitly configured rediss:// URL.');
     }
     if (data.DATABASE_SSL !== 'true') {
