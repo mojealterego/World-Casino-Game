@@ -147,6 +147,56 @@ function toPublicMultiplier(cents: number): number {
   return cents / 100;
 }
 
+export function resolveCrashCashoutCents(input: {
+  automatic: boolean;
+  configuredAutoCashoutCents: number | null;
+  automaticMultiplierCents?: number;
+  currentMultiplierCents: number;
+  crashPointCents: number;
+}): number {
+  const {
+    automatic,
+    configuredAutoCashoutCents,
+    automaticMultiplierCents,
+    currentMultiplierCents,
+    crashPointCents
+  } = input;
+
+  if (
+    !Number.isSafeInteger(currentMultiplierCents) ||
+    !Number.isSafeInteger(crashPointCents) ||
+    currentMultiplierCents < 100 ||
+    crashPointCents < 100 ||
+    crashPointCents > MAX_CRASH_CENTS
+  ) {
+    throw new ApiError(500, 'INVALID_CRASH_SETTLEMENT_STATE', 'Nieprawidłowy stan rozliczenia Crash.');
+  }
+
+  if (automatic) {
+    if (
+      automaticMultiplierCents === undefined ||
+      !Number.isSafeInteger(automaticMultiplierCents) ||
+      configuredAutoCashoutCents !== automaticMultiplierCents ||
+      automaticMultiplierCents < 101 ||
+      automaticMultiplierCents >= crashPointCents ||
+      automaticMultiplierCents > currentMultiplierCents
+    ) {
+      throw new ApiError(409, 'CRASH_AUTO_CASHOUT_NOT_READY', 'Automatyczny cashout nie osiągnął jeszcze progu.');
+    }
+    return automaticMultiplierCents;
+  }
+
+  if (currentMultiplierCents >= crashPointCents) {
+    throw new ApiError(409, 'CRASH_ALREADY_CRASHED', 'Runda właśnie uległa krachowi.');
+  }
+
+  return configuredAutoCashoutCents !== null &&
+    configuredAutoCashoutCents <= currentMultiplierCents &&
+    configuredAutoCashoutCents < crashPointCents
+    ? configuredAutoCashoutCents
+    : currentMultiplierCents;
+}
+
 export class CrashGameLoop {
   private readonly coordinatorId = randomUUID();
   private timer: NodeJS.Timeout | null = null;
@@ -669,31 +719,15 @@ export class CrashGameLoop {
         'crashPoint'
       );
 
-      let cashoutCents: number;
-      if (input.automatic) {
-        const target = input.automaticMultiplierCents;
-        if (
-          target === undefined ||
-          bet.autoCashoutCents !== target ||
-          target >= crashPointCents ||
-          target > multiplierNowCents
-        ) {
-          throw new ApiError(409, 'CRASH_AUTO_CASHOUT_NOT_READY', 'Automatyczny cashout nie osiągnął jeszcze progu.');
-        }
-        cashoutCents = target;
-      } else {
-        if (multiplierNowCents >= crashPointCents) {
-          throw new ApiError(409, 'CRASH_ALREADY_CRASHED', 'Runda właśnie uległa krachowi.');
-        }
-
-        // If an auto-cashout threshold has already been reached, the
-        // configured threshold wins over a later manual click.
-        cashoutCents = bet.autoCashoutCents !== null &&
-          bet.autoCashoutCents <= multiplierNowCents &&
-          bet.autoCashoutCents < crashPointCents
-          ? bet.autoCashoutCents
-          : multiplierNowCents;
-      }
+      const cashoutCents = resolveCrashCashoutCents({
+        automatic: input.automatic,
+        configuredAutoCashoutCents: bet.autoCashoutCents,
+        currentMultiplierCents: multiplierNowCents,
+        crashPointCents,
+        ...(input.automaticMultiplierCents === undefined
+          ? {}
+          : { automaticMultiplierCents: input.automaticMultiplierCents })
+      });
 
       const cashedOutAt = toPublicMultiplier(cashoutCents);
       const payoutMinor = calculateCrashPayoutMinor(bet.betMinor, cashedOutAt);
