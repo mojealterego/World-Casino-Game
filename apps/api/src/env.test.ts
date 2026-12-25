@@ -103,6 +103,16 @@ describe('API environment configuration', () => {
     })).toThrow(/private, independently generated SEED_ENCRYPTION_KEY/);
   });
 
+  it('rejects Redis URL query overrides and invalid database paths', () => {
+    expect(() => parseEnvironment({
+      REDIS_URL: 'rediss://redis.example.internal:6380/0?tls=false'
+    })).toThrow(/query parameters/);
+
+    expect(() => parseEnvironment({
+      REDIS_URL: 'redis://127.0.0.1:6379/not-a-database'
+    })).toThrow(/database path/);
+  });
+
   it('requires PostgreSQL TLS, Redis TLS and HTTPS origins in production', () => {
     expect(() => parseEnvironment({
       ...PRODUCTION_ENV,
