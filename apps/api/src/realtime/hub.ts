@@ -1,11 +1,11 @@
 import { performance } from 'node:perf_hooks';
 import { createAdapter } from '@socket.io/redis-adapter';
 import type { FastifyInstance } from 'fastify';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, or } from 'drizzle-orm';
 import { Server } from 'socket.io';
 import { config } from '../config.ts';
 import { db } from '../db/client.ts';
-import { authSessions } from '../db/schema.ts';
+import { authSessions, realtimeOutbox } from '../db/schema.ts';
 import { redis } from '../infra/redis.ts';
 import { SESSION_REVOCATION_CHANNEL } from '../infra/session-revocation.ts';
 
@@ -24,6 +24,11 @@ type ServerToClientEvents = {
     sequence: number;
   }) => void;
   'session:ready': (payload: { userId: string; connectedAt: number }) => void;
+  'game:result': (payload: {
+    eventId: string;
+    result: Record<string, unknown>;
+    delivery: 'at-least-once';
+  }) => void;
 };
 
 type InterServerEvents = Record<string, never>;
@@ -242,7 +247,95 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
 
   let nextTick = startedAt + 1_000;
   let timer: NodeJS.Timeout | undefined;
+  let outboxTimer: NodeJS.Timeout | undefined;
   let closed = false;
+  let dispatchRunning = false;
+
+  const dispatchOutbox = async (): Promise<void> => {
+    if (closed || dispatchRunning) return;
+    dispatchRunning = true;
+
+    try {
+      const now = new Date();
+      const staleLockBefore = new Date(now.getTime() - 30_000);
+      const pending = await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(realtimeOutbox)
+          .where(and(
+            isNull(realtimeOutbox.processedAt),
+            lt(realtimeOutbox.availableAt, new Date(now.getTime() + 1)),
+            or(
+              isNull(realtimeOutbox.lockedAt),
+              lt(realtimeOutbox.lockedAt, staleLockBefore)
+            )
+          ))
+          .orderBy(asc(realtimeOutbox.createdAt))
+          .for('update', { skipLocked: true })
+          .limit(50);
+
+        for (const row of rows) {
+          await tx
+            .update(realtimeOutbox)
+            .set({
+              lockedAt: now,
+              attempts: row.attempts + 1
+            })
+            .where(eq(realtimeOutbox.id, row.id));
+        }
+
+        return rows.map((row) => ({
+          id: row.id,
+          userId: row.userId,
+          eventType: row.eventType,
+          payload: row.payload,
+          attempts: row.attempts + 1
+        }));
+      });
+
+      for (const message of pending) {
+        try {
+          if (message.eventType !== 'game:result') {
+            throw new Error('UnsupportedOutboxEvent');
+          }
+
+          io.to('user:' + message.userId).emit('game:result', {
+            eventId: message.id,
+            result: message.payload,
+            delivery: 'at-least-once'
+          });
+
+          await db
+            .update(realtimeOutbox)
+            .set({
+              processedAt: new Date(),
+              lockedAt: null,
+              lastError: null
+            })
+            .where(eq(realtimeOutbox.id, message.id));
+        } catch (error) {
+          const delayMs = Math.min(60_000, 500 * (2 ** Math.min(message.attempts, 7)));
+          const errorCode = error instanceof Error ? error.name.slice(0, 96) : 'UnknownError';
+          await db
+            .update(realtimeOutbox)
+            .set({
+              lockedAt: null,
+              availableAt: new Date(Date.now() + delayMs),
+              lastError: errorCode
+            })
+            .where(eq(realtimeOutbox.id, message.id));
+        }
+      }
+    } catch (error) {
+      // The next poll retries; redact the event payload and infrastructure URLs.
+      app.log.error({
+        event: 'realtime_outbox_poll_failed',
+        errorName: error instanceof Error ? error.name : 'UnknownError'
+      });
+    } finally {
+      dispatchRunning = false;
+    }
+  };
 
   const tick = (): void => {
     if (closed) return;
@@ -261,6 +354,11 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
 
   timer = setTimeout(tick, 1_000);
   timer.unref();
+  outboxTimer = setInterval(() => {
+    void dispatchOutbox();
+  }, 250);
+  outboxTimer.unref();
+  void dispatchOutbox();
 
   return {
     io,
@@ -268,6 +366,7 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
       if (closed) return;
       closed = true;
       if (timer) clearTimeout(timer);
+      if (outboxTimer) clearInterval(outboxTimer);
       io.disconnectSockets(true);
       io.engine.close();
       await Promise.allSettled([
