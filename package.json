@@ -14,7 +14,7 @@
     "test:watch": "pnpm --filter @neuro/game-engine test:watch",
     "test:coverage": "pnpm --filter @neuro/game-engine test:coverage",
     "typecheck": "pnpm -r typecheck",
-    "verify": "pnpm typecheck && pnpm test && pnpm build",
+    "verify": "pnpm build && pnpm typecheck && pnpm test",
     "db:generate": "pnpm --filter @neuro/api db:generate",
     "db:migrate": "pnpm --filter @neuro/api db:migrate",
     "db:push": "pnpm --filter @neuro/api db:push"
