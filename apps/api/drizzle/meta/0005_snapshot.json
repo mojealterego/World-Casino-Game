@@ -1440,6 +1440,10 @@
         "crash_rounds_point_valid": {
           "name": "crash_rounds_point_valid",
           "value": "\"crash_point_cents\" IS NULL OR \"crash_point_cents\" BETWEEN 100 AND 1000000"
+        },
+        "crash_rounds_phase_fields_valid": {
+          "name": "crash_rounds_phase_fields_valid",
+          "value": "(\"phase\" = 'CRASHED' AND \"crashed_at\" IS NOT NULL AND \"crash_point_cents\" IS NOT NULL AND \"revealed_server_seed\" IS NOT NULL) OR (\"phase\" <> 'CRASHED' AND \"crashed_at\" IS NULL AND \"crash_point_cents\" IS NULL AND \"revealed_server_seed\" IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1650,7 +1654,7 @@
       "checkConstraints": {
         "crash_bets_amount_positive": {
           "name": "crash_bets_amount_positive",
-          "value": "\"bet_minor\" > 0"
+          "value": "\"bet_minor\" BETWEEN 100 AND 100000"
         },
         "crash_bets_payout_non_negative": {
           "name": "crash_bets_payout_non_negative",
@@ -1667,6 +1671,18 @@
         "crash_bets_cashout_valid": {
           "name": "crash_bets_cashout_valid",
           "value": "\"cashout_cents\" IS NULL OR \"cashout_cents\" BETWEEN 100 AND 1000000"
+        },
+        "crash_bets_balance_after_bet_valid": {
+          "name": "crash_bets_balance_after_bet_valid",
+          "value": "\"balance_after_bet_minor\" BETWEEN 0 AND 9007199254740991"
+        },
+        "crash_bets_balance_after_settlement_valid": {
+          "name": "crash_bets_balance_after_settlement_valid",
+          "value": "\"balance_after_settlement_minor\" IS NULL OR \"balance_after_settlement_minor\" BETWEEN 0 AND 9007199254740991"
+        },
+        "crash_bets_settlement_fields_valid": {
+          "name": "crash_bets_settlement_fields_valid",
+          "value": "(\"status\" = 'PLACED' AND \"cashout_cents\" IS NULL AND \"payout_minor\" = 0 AND \"settled_at\" IS NULL AND \"balance_after_settlement_minor\" IS NULL) OR (\"status\" = 'CASHED_OUT' AND \"cashout_cents\" IS NOT NULL AND \"payout_minor\" > 0 AND \"settled_at\" IS NOT NULL AND \"balance_after_settlement_minor\" IS NOT NULL) OR (\"status\" = 'LOST' AND \"cashout_cents\" IS NULL AND \"payout_minor\" = 0 AND \"settled_at\" IS NOT NULL AND \"balance_after_settlement_minor\" IS NULL)"
         }
       },
       "isRLSEnabled": false
