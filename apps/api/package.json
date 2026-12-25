@@ -6,12 +6,12 @@
   "sideEffects": false,
   "scripts": {
     "dev": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && tsx watch src/server.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage",
+    "typecheck": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && vitest run",
+    "test:watch": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && vitest",
+    "test:coverage": "pnpm --filter @neuro/shared build && pnpm --filter @neuro/game-engine build && vitest run --coverage",
     "db:generate": "pnpm --filter @neuro/shared build && drizzle-kit generate",
     "db:migrate": "pnpm --filter @neuro/shared build && drizzle-kit migrate",
     "db:push": "pnpm --filter @neuro/shared build && drizzle-kit push"
