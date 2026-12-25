@@ -12,6 +12,7 @@ CREATE TABLE "crash_game_state" (
 CREATE TABLE "crash_rounds" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "round_number" bigint NOT NULL,
+  "protocol_version" varchar(64) DEFAULT 'SYNAPSE_CRASH_LIVE_V1' NOT NULL,
   "phase" varchar(12) NOT NULL,
   "server_seed_ciphertext" text NOT NULL,
   "commitment_hash" varchar(64) NOT NULL,
