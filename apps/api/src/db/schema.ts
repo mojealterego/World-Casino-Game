@@ -159,6 +159,8 @@ export const playerControls = pgTable(
     requestedDailyLossLimitMinor: bigint('requested_daily_loss_limit_minor', { mode: 'number' }),
     limitIncreaseAvailableAt: timestamp('limit_increase_available_at', { withTimezone: true }),
     sessionLimitMinutes: integer('session_limit_minutes').notNull().default(240),
+    requestedSessionLimitMinutes: integer('requested_session_limit_minutes'),
+    sessionLimitIncreaseAvailableAt: timestamp('session_limit_increase_available_at', { withTimezone: true }),
     playSessionStartedAt: timestamp('play_session_started_at', { withTimezone: true }).notNull().defaultNow(),
     lastActivityAt: timestamp('last_activity_at', { withTimezone: true }).notNull().defaultNow(),
     selfExcludedUntil: timestamp('self_excluded_until', { withTimezone: true }),
@@ -167,6 +169,7 @@ export const playerControls = pgTable(
   () => [
     check('player_controls_daily_loss_positive', sql.raw('"daily_loss_limit_minor" > 0')),
     check('player_controls_session_limit_valid', sql.raw('"session_limit_minutes" BETWEEN 15 AND 240')),
+    check('player_controls_requested_session_valid', sql.raw('"requested_session_limit_minutes" IS NULL OR "requested_session_limit_minutes" BETWEEN 15 AND 240')),
     check('player_controls_requested_loss_positive', sql.raw('"requested_daily_loss_limit_minor" IS NULL OR "requested_daily_loss_limit_minor" > 0'))
   ]
 );
