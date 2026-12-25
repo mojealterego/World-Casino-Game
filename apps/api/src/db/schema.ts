@@ -54,7 +54,7 @@ export const seedSessions = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     serverSeedCiphertext: text('server_seed_ciphertext').notNull(),
-    serverSeedHash: varchar('server_seed_hash', { length: 64 }).notNull(),
+    commitmentHash: varchar('commitment_hash', { length: 64 }).notNull(),
     revealedServerSeed: text('revealed_server_seed'),
     clientSeed: varchar('client_seed', { length: 64 }).notNull(),
     nextNonce: bigint('next_nonce', { mode: 'number' }).notNull().default(0),
