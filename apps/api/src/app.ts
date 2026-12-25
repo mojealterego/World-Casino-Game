@@ -30,6 +30,7 @@ export async function buildApp(): Promise<FastifyInstance> {
           'req.body.password',
           'req.body.token',
           'req.body.serverSeed',
+          'req.headers.x-metrics-token',
           'res.headers.set-cookie'
         ],
         censor: '[REDACTED]'
