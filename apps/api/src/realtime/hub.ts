@@ -1,8 +1,11 @@
 import { performance } from 'node:perf_hooks';
 import { createAdapter } from '@socket.io/redis-adapter';
 import type { FastifyInstance } from 'fastify';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import { Server } from 'socket.io';
 import { config } from '../config.ts';
+import { db } from '../db/client.ts';
+import { authSessions } from '../db/schema.ts';
 import { redis } from '../infra/redis.ts';
 
 type ClientToServerEvents = {
@@ -23,7 +26,7 @@ type ServerToClientEvents = {
 };
 
 type InterServerEvents = Record<string, never>;
-type SocketData = { userId: string; connectedAt: number };
+type SocketData = { userId: string; sessionId: string; connectedAt: number };
 
 const ALLOWED_GAMES = new Set([
   'neuro-cascade',
@@ -86,7 +89,10 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
     key: 'neuro-synapse-socket'
   }));
 
-  io.use((socket, next) => {
+  const startedAt = performance.now();
+  let sequence = 0;
+
+  io.use(async (socket, next) => {
     const auth = socket.handshake.auth as { token?: unknown };
     const token = auth.token;
     if (typeof token !== 'string' || token.length < 20 || token.length > 4_096) {
@@ -95,12 +101,33 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
     }
 
     try {
-      const payload = app.jwt.verify<{ sub: string }>(token);
-      if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
+      const payload = app.jwt.verify<{ sub: string; sid: string }>(token);
+      if (
+        typeof payload.sub !== 'string' || payload.sub.length === 0 ||
+        typeof payload.sid !== 'string' || payload.sid.length === 0
+      ) {
         next(new Error('UNAUTHORIZED'));
         return;
       }
+
+      const [session] = await db
+        .select({ id: authSessions.id })
+        .from(authSessions)
+        .where(and(
+          eq(authSessions.id, payload.sid),
+          eq(authSessions.userId, payload.sub),
+          isNull(authSessions.endedAt),
+          gt(authSessions.expiresAt, new Date())
+        ))
+        .limit(1);
+
+      if (!session) {
+        next(new Error('SESSION_EXPIRED'));
+        return;
+      }
+
       socket.data.userId = payload.sub;
+      socket.data.sessionId = payload.sid;
       socket.data.connectedAt = Date.now();
       next();
     } catch {
@@ -145,8 +172,6 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
     });
   });
 
-  const startedAt = performance.now();
-  let sequence = 0;
   let nextTick = startedAt + 1_000;
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
@@ -175,9 +200,8 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
       if (closed) return;
       closed = true;
       if (timer) clearTimeout(timer);
-      await new Promise<void>((resolve) => {
-        io.close(() => resolve());
-      });
+      io.disconnectSockets(true);
+      io.engine.close();
       await Promise.allSettled([
         pubClient.quit(),
         subClient.quit()
