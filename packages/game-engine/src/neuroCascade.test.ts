@@ -74,6 +74,21 @@ describe('spinNeuroCascade', () => {
     expect(first.nonce).toBe(7);
   });
 
+  it('matches a pinned initial-grid vector for cross-runtime reproducibility', () => {
+    const result = spinNeuroCascade(TEST_SERVER_SEED, TEST_CLIENT_SEED, 7, 1_000);
+
+    expect(result.initialGrid.map((cell) => cell.symbolIndex)).toEqual([
+      2, 7, 7, 2, 0, 1, 7, 1, 2, 4,
+      2, 0, 4, 8, 6, 3, 1, 2, 1, 4,
+      3, 1, 7, 3, 1, 5, 6, 2, 7, 5,
+    ]);
+    expect(result.initialGrid.map((cell) => cell.orbMultiplier)).toEqual([
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 10, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+  });
+
   it('changes the initial layout when the nonce changes', () => {
     const first = spinNeuroCascade(TEST_SERVER_SEED, TEST_CLIENT_SEED, 7, 1_000);
     const second = spinNeuroCascade(TEST_SERVER_SEED, TEST_CLIENT_SEED, 8, 1_000);
