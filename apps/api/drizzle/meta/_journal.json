@@ -36,6 +36,13 @@
       "when": 1798502400000,
       "tag": "0004_delayed_session_limit_increase",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798588800000,
+      "tag": "0005_live_crash",
+      "breakpoints": true
     }
   ]
 }
