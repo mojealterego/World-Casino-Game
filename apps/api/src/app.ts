@@ -10,7 +10,7 @@ import { config } from './config.ts';
 import { db } from './db/client.ts';
 import { authSessions } from './db/schema.ts';
 import { redis } from './infra/redis.ts';
-import { registerAuthRoutes } from './routes/auth.ts';
+import { registerAuthRoutes } from './routes/auth.routes.ts';
 import { registerFairnessRoutes } from './routes/fairness.ts';
 import { registerGameRoutes } from './routes/games.ts';
 import { registerHealthRoutes } from './routes/health.ts';
