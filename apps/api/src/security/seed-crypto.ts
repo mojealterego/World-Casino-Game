@@ -16,18 +16,21 @@ export function encryptSeedEnvelope(serverSeed: string, key: Uint8Array): string
   }
 
   const encryptionKey = assertKey(key);
-  const iv = randomBytes(12);
-  const cipher = createCipheriv(ALGORITHM, encryptionKey, iv);
-  const ciphertext = Buffer.concat([cipher.update(serverSeed, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  encryptionKey.fill(0);
+  try {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv(ALGORITHM, encryptionKey, iv);
+    const ciphertext = Buffer.concat([cipher.update(serverSeed, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
 
-  return [
-    VERSION,
-    iv.toString('base64url'),
-    tag.toString('base64url'),
-    ciphertext.toString('base64url')
-  ].join('.');
+    return [
+      VERSION,
+      iv.toString('base64url'),
+      tag.toString('base64url'),
+      ciphertext.toString('base64url')
+    ].join('.');
+  } finally {
+    encryptionKey.fill(0);
+  }
 }
 
 export function decryptSeedEnvelope(envelope: string, key: Uint8Array): string {
