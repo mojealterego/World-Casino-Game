@@ -35,8 +35,16 @@ if (
 if (parsed.data.JWT_SECRET.startsWith('CHANGE_ME_')) {
   throw new Error('JWT_SECRET is a public example value; generate a private secret before starting the API.');
 }
-if (parsed.data.NODE_ENV === 'production' && parsed.data.JWT_SECRET.length < 48) {
-  throw new Error('Production JWT_SECRET must contain at least 48 characters.');
+const DEFAULT_DEV_SEED_ENCRYPTION_KEY =
+  'QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=';
+
+if (parsed.data.NODE_ENV === 'production') {
+  if (parsed.data.JWT_SECRET.length < 48) {
+    throw new Error('Production JWT_SECRET must contain at least 48 characters.');
+  }
+  if (parsed.data.SEED_ENCRYPTION_KEY === DEFAULT_DEV_SEED_ENCRYPTION_KEY) {
+    throw new Error('Production must use a private, independently generated SEED_ENCRYPTION_KEY.');
+  }
 }
 
 const corsOrigins = parsed.data.CORS_ORIGIN
