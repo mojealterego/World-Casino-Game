@@ -11,8 +11,6 @@ import {
 import {
   calculateCrashPayoutMinor,
   computeCrashPoint,
-  CRASH_MAX_MULTIPLIER,
-  elapsedMsForMultiplier,
   multiplierAtElapsedMs,
   sha256Hex
 } from '@neuro/game-engine';
@@ -102,7 +100,6 @@ const TICK_INTERVAL_MS = 100;
 const COORDINATOR_LEASE_MS = 30_000;
 const MAX_BETS_PER_ROUND = 500;
 const MAX_CRASH_CENTS = 1_000_000;
-const MIN_CRASH_AUTH_WINDOW_MS = BETTING_DURATION_MS + elapsedMsForMultiplier(CRASH_MAX_MULTIPLIER);
 const CRASH_ROOM = 'game:synapse-crash';
 
 function completedAge(birthDate: string, now: Date): number {
@@ -386,10 +383,6 @@ export class CrashGameLoop {
       if (playSession.expired) {
         throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
       }
-      if (playSession.remainingMs <= MIN_CRASH_AUTH_WINDOW_MS) {
-        throw new ApiError(403, 'CRASH_SESSION_WINDOW_TOO_SHORT', 'Pozostały czas sesji jest zbyt krótki na bezpieczne zakończenie rundy Crash.');
-      }
-
       const [wallet] = await tx.select()
         .from(wallets)
         .where(eq(wallets.userId, input.userId))
@@ -530,12 +523,10 @@ export class CrashGameLoop {
 
   public async cashout(
     userId: string,
-    sessionId: string,
     betId: string
   ): Promise<CrashCashoutResult> {
     return this.settleBet({
       userId,
-      sessionId,
       betId,
       automatic: false
     });
@@ -543,7 +534,6 @@ export class CrashGameLoop {
 
   private async settleBet(input: {
     userId: string;
-    sessionId?: string;
     betId: string;
     automatic: boolean;
     automaticMultiplierCents?: number;
@@ -557,22 +547,6 @@ export class CrashGameLoop {
 
       if (!user || user.disabledAt) {
         throw new ApiError(403, 'ACCOUNT_UNAVAILABLE', 'Konto jest niedostępne.');
-      }
-
-      if (input.sessionId) {
-        const [session] = await tx.select()
-          .from(authSessions)
-          .where(and(
-            eq(authSessions.id, input.sessionId),
-            eq(authSessions.userId, input.userId),
-            isNull(authSessions.endedAt)
-          ))
-          .for('update')
-          .limit(1);
-
-        if (!session || session.expiresAt.getTime() <= Date.now()) {
-          throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
-        }
       }
 
       const [controls] = await tx.select()
