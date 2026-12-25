@@ -89,7 +89,7 @@ export const gameRounds = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [
-    uniqueIndex('game_rounds_user_game_nonce_unique').on(table.userId, table.gameType, table.nonce),
+    uniqueIndex('game_rounds_seed_nonce_unique').on(table.seedSessionId, table.nonce),
     index('game_rounds_user_created_idx').on(table.userId, table.createdAt),
     check('game_rounds_amounts_non_negative', sql.raw('"bet_minor" >= 0 AND "payout_minor" >= 0'))
   ]
