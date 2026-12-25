@@ -92,11 +92,17 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
         ? {}
         : { autoCashoutMultiplier: parsed.data.autoCashoutMultiplier })
     });
-    return reply.code(201).send(result);
+    // This signed capability only authorizes settlement of this single bet.
+    // It remains usable if the gameplay session expires or is revoked.
+    const cashoutToken = app.jwt.sign({
+      sub: request.user.sub,
+      scope: 'synapse-crash:cashout',
+      betId: result.betId
+    }, { expiresIn: '10m' });
+    return reply.code(201).send({ ...result, cashoutToken });
   });
 
   app.post('/v1/games/synapse-crash/live/cashout', {
-    preHandler: app.authenticate,
     config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
   }, async (request, reply) => {
     const parsed = CrashCashoutSchema.safeParse(request.body);
@@ -104,16 +110,34 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Identyfikator zakładu do wypłaty jest nieprawidłowy.'
+          message: 'Dane tokenu cashout są nieprawidłowe.'
         }
       });
     }
 
-    return reply.send(await crashGameLoop.cashout(
-      request.user.sub,
-      request.user.sid,
-      parsed.data.betId
-    ));
+    let claims: { sub: string; scope: string; betId: string };
+    try {
+      claims = app.jwt.verify<{ sub: string; scope: string; betId: string }>(
+        parsed.data.cashoutToken
+      );
+    } catch {
+      return reply.code(401).send({
+        error: { code: 'INVALID_CRASH_CASHOUT_TOKEN', message: 'Token wypłaty jest nieprawidłowy lub wygasł.' }
+      });
+    }
+
+    if (
+      claims.scope !== 'synapse-crash:cashout' ||
+      claims.betId !== parsed.data.betId ||
+      typeof claims.sub !== 'string' ||
+      claims.sub.length === 0
+    ) {
+      return reply.code(401).send({
+        error: { code: 'INVALID_CRASH_CASHOUT_TOKEN', message: 'Token nie uprawnia do wypłaty tego zakładu.' }
+      });
+    }
+
+    return reply.send(await crashGameLoop.cashout(claims.sub, claims.betId));
   });
 
   app.post('/v1/games/synapse-crash/auto-bet', {
