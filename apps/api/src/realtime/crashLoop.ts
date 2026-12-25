@@ -1,0 +1,956 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Server as SocketServer } from 'socket.io';
+import {
+  and,
+  count,
+  eq,
+  gt,
+  isNull,
+  lt,
+  lte
+} from 'drizzle-orm';
+import {
+  calculateCrashPayoutMinor,
+  computeCrashPoint,
+  multiplierAtElapsedMs,
+  sha256Hex
+} from '@neuro/game-engine';
+import {
+  getMaxSlotStakeForAge,
+  isAgeEligible
+} from '@neuro/shared';
+import { ApiError } from '../core/errors.ts';
+import { calculateVirtualSettlement } from '../core/settlement.ts';
+import { createRequestHash } from '../core/request-hash.ts';
+import { resolvePlaySession } from '../core/play-session.ts';
+import { config } from '../config.ts';
+import { db } from '../db/client.ts';
+import {
+  authSessions,
+  crashBets,
+  crashGameState,
+  crashRounds,
+  ledgerEntries,
+  playerControls,
+  playerDailyMetrics,
+  users,
+  wallets
+} from '../db/schema.ts';
+import { encryptServerSeed, decryptServerSeed } from '../security/seed-vault.ts';
+
+export type CrashPhase = 'BETTING' | 'FLYING' | 'CRASHED';
+
+export interface CrashPublicState {
+  roundNumber: number;
+  phase: CrashPhase;
+  multiplier: number;
+  countdownMs: number;
+  committedHash: string;
+  publicSalt: string;
+  revealedServerSeed?: string;
+  crashPoint?: number;
+  activeBets: Array<{
+    username: string;
+    betMinor: number;
+    cashedOutAt?: number;
+    payoutMinor?: number;
+  }>;
+  history: Array<{
+    roundNumber: number;
+    crashPoint: number;
+    roundHash: string;
+    publicSalt: string;
+  }>;
+}
+
+export interface CrashBetInput {
+  userId: string;
+  sessionId: string;
+  betMinor: number;
+  idempotencyKey: string;
+  autoCashoutMultiplier?: number;
+}
+
+export interface CrashBetResult {
+  betId: string;
+  roundNumber: number;
+  balanceMinor: number;
+  betMinor: number;
+  status: 'PLACED' | 'CASHED_OUT' | 'LOST';
+}
+
+export interface CrashCashoutResult {
+  betId: string;
+  roundNumber: number;
+  cashedOutAt: number;
+  payoutMinor: number;
+  balanceMinor: number;
+  alreadySettled: boolean;
+}
+
+interface CrashStateEmitter {
+  to(room: string): {
+    emit(event: 'crash:state', payload: CrashPublicState): unknown;
+  };
+}
+
+const GLOBAL_STATE_ID = 1;
+const BETTING_DURATION_MS = 6_000;
+const POST_CRASH_PAUSE_MS = 3_500;
+const TICK_INTERVAL_MS = 100;
+const COORDINATOR_LEASE_MS = 30_000;
+const MAX_BETS_PER_ROUND = 500;
+const MAX_CRASH_CENTS = 1_000_000;
+const CRASH_ROOM = 'game:synapse-crash';
+
+function completedAge(birthDate: string, now: Date): number {
+  const birth = new Date(birthDate + 'T00:00:00.000Z');
+  if (Number.isNaN(birth.getTime()) || birth.getTime() > now.getTime()) {
+    throw new ApiError(400, 'INVALID_BIRTH_DATE', 'Nieprawidłowa data urodzenia.');
+  }
+
+  let age = now.getUTCFullYear() - birth.getUTCFullYear();
+  if (
+    now.getUTCMonth() < birth.getUTCMonth() ||
+    (now.getUTCMonth() === birth.getUTCMonth() && now.getUTCDate() < birth.getUTCDate())
+  ) {
+    age -= 1;
+  }
+  return age;
+}
+
+function safeMultiplierCents(value: number, field: string): number {
+  if (!Number.isFinite(value) || value < 1 || value > 10_000) {
+    throw new ApiError(400, 'INVALID_CRASH_MULTIPLIER', 'Nieprawidłowy mnożnik ' + field + '.');
+  }
+  const cents = Math.round(value * 100);
+  if (!Number.isSafeInteger(cents) || cents < 100 || cents > MAX_CRASH_CENTS) {
+    throw new ApiError(400, 'INVALID_CRASH_MULTIPLIER', 'Mnożnik wykracza poza obsługiwany zakres.');
+  }
+  return cents;
+}
+
+function currentMultiplierCents(elapsedMs: number): number {
+  return Math.max(100, Math.floor(multiplierAtElapsedMs(Math.max(0, elapsedMs)) * 100 + 1e-8));
+}
+
+function assertSafeBalance(value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ApiError(500, 'INVALID_WALLET_BALANCE', 'Saldo portfela przekracza bezpieczny zakres.');
+  }
+}
+
+function toPublicMultiplier(cents: number): number {
+  return cents / 100;
+}
+
+export class CrashGameLoop {
+  private readonly coordinatorId = randomUUID();
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  private tickInFlight: Promise<void> | null = null;
+  private io: CrashStateEmitter | null = null;
+
+  public async start(io: CrashStateEmitter): Promise<void> {
+    if (this.running) return;
+    this.io = io;
+    this.running = true;
+
+    await db.insert(crashGameState)
+      .values({ id: GLOBAL_STATE_ID, nextRoundNumber: 1 })
+      .onConflictDoNothing();
+
+    await this.runTick();
+    this.schedule(0);
+  }
+
+  public async stop(): Promise<void> {
+    this.running = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.tickInFlight) await this.tickInFlight;
+
+    await db.update(crashGameState)
+      .set({ coordinatorId: null, leaseUntil: new Date(), updatedAt: new Date() })
+      .where(and(
+        eq(crashGameState.id, GLOBAL_STATE_ID),
+        eq(crashGameState.coordinatorId, this.coordinatorId)
+      ));
+
+    this.io = null;
+  }
+
+  public async getPublicState(): Promise<CrashPublicState> {
+    const [state] = await db.select()
+      .from(crashGameState)
+      .where(eq(crashGameState.id, GLOBAL_STATE_ID))
+      .limit(1);
+
+    if (!state?.activeRoundId) {
+      throw new ApiError(503, 'CRASH_ROUND_UNAVAILABLE', 'Runda Synapse Crash nie jest jeszcze gotowa.');
+    }
+
+    const [round] = await db.select()
+      .from(crashRounds)
+      .where(eq(crashRounds.id, state.activeRoundId))
+      .limit(1);
+
+    if (!round) {
+      throw new ApiError(503, 'CRASH_ROUND_UNAVAILABLE', 'Nie znaleziono aktywnej rundy Synapse Crash.');
+    }
+
+    const now = Date.now();
+    const elapsed = Math.max(0, now - round.phaseStartedAt.getTime());
+    let multiplier = 1;
+    let countdownMs = 0;
+    let crashPoint: number | undefined;
+
+    if (round.phase === 'BETTING') {
+      countdownMs = Math.max(0, BETTING_DURATION_MS - elapsed);
+    } else if (round.phase === 'FLYING') {
+      const seed = decryptServerSeed(round.serverSeedCiphertext);
+      if (sha256Hex(seed) !== round.serverSeedHash) {
+        throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
+      }
+      const point = computeCrashPoint(seed, round.publicSalt);
+      multiplier = Math.min(multiplierAtElapsedMs(elapsed), point);
+    } else {
+      multiplier = (round.crashPointCents ?? 100) / 100;
+      crashPoint = multiplier;
+    }
+
+    const activeBets = await db.select({
+      username: users.username,
+      betMinor: crashBets.betMinor,
+      cashoutCents: crashBets.cashoutCents,
+      payoutMinor: crashBets.payoutMinor,
+      status: crashBets.status
+    })
+      .from(crashBets)
+      .innerJoin(users, eq(users.id, crashBets.userId))
+      .where(eq(crashBets.roundId, round.id))
+      .orderBy(crashBets.placedAt)
+      .limit(MAX_BETS_PER_ROUND);
+
+    const historyRows = await db.select({
+      roundNumber: crashRounds.roundNumber,
+      crashPointCents: crashRounds.crashPointCents,
+      revealedServerSeed: crashRounds.revealedServerSeed,
+      publicSalt: crashRounds.publicSalt
+    })
+      .from(crashRounds)
+      .where(eq(crashRounds.phase, 'CRASHED'))
+      .orderBy(crashRounds.roundNumber)
+      .limit(100);
+
+    const history = historyRows.slice(-12).reverse().map((entry) => ({
+      roundNumber: entry.roundNumber,
+      crashPoint: (entry.crashPointCents ?? 100) / 100,
+      roundHash: entry.revealedServerSeed ?? '',
+      publicSalt: entry.publicSalt
+    }));
+
+    const result: CrashPublicState = {
+      roundNumber: round.roundNumber,
+      phase: round.phase as CrashPhase,
+      multiplier,
+      countdownMs,
+      committedHash: round.serverSeedHash,
+      publicSalt: round.publicSalt,
+      activeBets: activeBets.map((bet) => {
+        const item: CrashPublicState['activeBets'][number] = {
+          username: bet.username,
+          betMinor: bet.betMinor
+        };
+        if (bet.cashoutCents !== null) item.cashedOutAt = toPublicMultiplier(bet.cashoutCents);
+        if (bet.status === 'CASHED_OUT') item.payoutMinor = bet.payoutMinor;
+        return item;
+      }),
+      history
+    };
+
+    if (round.phase === 'CRASHED') {
+      if (round.revealedServerSeed) result.revealedServerSeed = round.revealedServerSeed;
+      if (crashPoint !== undefined) result.crashPoint = crashPoint;
+    }
+
+    return result;
+  }
+
+  public async placeBet(input: CrashBetInput): Promise<CrashBetResult> {
+    if (
+      !Number.isSafeInteger(input.betMinor) ||
+      input.betMinor < 100 ||
+      input.betMinor > 100_000 ||
+      typeof input.idempotencyKey !== 'string' ||
+      input.idempotencyKey.length < 16 ||
+      input.idempotencyKey.length > 128 ||
+      !/^[A-Za-z0-9._:-]+$/.test(input.idempotencyKey)
+    ) {
+      throw new ApiError(400, 'INVALID_CRASH_BET', 'Parametry zakładu Synapse Crash są nieprawidłowe.');
+    }
+
+    const autoCashoutCents = input.autoCashoutMultiplier === undefined
+      ? null
+      : safeMultiplierCents(input.autoCashoutMultiplier, 'autoCashoutMultiplier');
+
+    if (autoCashoutCents !== null && autoCashoutCents < 101) {
+      throw new ApiError(400, 'INVALID_CRASH_MULTIPLIER', 'Automatyczny cashout musi wynosić co najmniej 1,01x.');
+    }
+
+    const requestHash = createRequestHash('SYNAPSE_CRASH_LIVE_BET', {
+      betMinor: input.betMinor,
+      autoCashoutCents
+    });
+
+    return db.transaction(async (tx) => {
+      const [user] = await tx.select()
+        .from(users)
+        .where(eq(users.id, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!user || user.disabledAt) {
+        throw new ApiError(403, 'ACCOUNT_UNAVAILABLE', 'Konto jest niedostępne.');
+      }
+
+      const [session] = await tx.select()
+        .from(authSessions)
+        .where(and(
+          eq(authSessions.id, input.sessionId),
+          eq(authSessions.userId, input.userId),
+          isNull(authSessions.endedAt)
+        ))
+        .for('update')
+        .limit(1);
+
+      const now = new Date();
+      if (!session || session.expiresAt.getTime() <= now.getTime()) {
+        throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
+      }
+
+      const [previousRequest] = await tx.select()
+        .from(crashBets)
+        .where(and(
+          eq(crashBets.userId, input.userId),
+          eq(crashBets.idempotencyKey, input.idempotencyKey)
+        ))
+        .for('update')
+        .limit(1);
+
+      if (previousRequest) {
+        if (previousRequest.requestHash !== requestHash) {
+          throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Klucz idempotencji został użyty dla innego zakładu.');
+        }
+        const [previousRound] = await tx.select({ roundNumber: crashRounds.roundNumber })
+          .from(crashRounds)
+          .where(eq(crashRounds.id, previousRequest.roundId))
+          .limit(1);
+        return {
+          betId: previousRequest.id,
+          roundNumber: previousRound?.roundNumber ?? 0,
+          balanceMinor: previousRequest.balanceAfterBetMinor,
+          betMinor: previousRequest.betMinor,
+          status: previousRequest.status as CrashBetResult['status']
+        };
+      }
+
+      const age = completedAge(user.birthDate, now);
+      if (!isAgeEligible(config.compliancePolicy, age)) {
+        throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
+      }
+
+      const [controls] = await tx.select()
+        .from(playerControls)
+        .where(eq(playerControls.userId, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!controls) {
+        throw new ApiError(403, 'PLAYER_CONTROLS_MISSING', 'Nie można potwierdzić ustawień ochrony gracza.');
+      }
+      if (controls.selfExcludedUntil && controls.selfExcludedUntil.getTime() > now.getTime()) {
+        throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
+      }
+
+      const playSession = resolvePlaySession({
+        startedAt: controls.playSessionStartedAt,
+        lastActivityAt: controls.lastActivityAt,
+        now,
+        limitMinutes: controls.sessionLimitMinutes
+      });
+      if (playSession.expired) {
+        throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
+      }
+
+      const [wallet] = await tx.select()
+        .from(wallets)
+        .where(eq(wallets.userId, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!wallet || wallet.currencyCode !== 'CHIPS') {
+        throw new ApiError(500, 'VIRTUAL_WALLET_UNAVAILABLE', 'Portfel wirtualny jest niedostępny.');
+      }
+
+      const [state] = await tx.select()
+        .from(crashGameState)
+        .where(eq(crashGameState.id, GLOBAL_STATE_ID))
+        .for('update')
+        .limit(1);
+
+      if (!state?.activeRoundId) {
+        throw new ApiError(503, 'CRASH_ROUND_UNAVAILABLE', 'Nie ma aktywnej rundy Synapse Crash.');
+      }
+
+      const [round] = await tx.select()
+        .from(crashRounds)
+        .where(eq(crashRounds.id, state.activeRoundId))
+        .for('update')
+        .limit(1);
+
+      if (!round || round.phase !== 'BETTING' ||
+          now.getTime() - round.phaseStartedAt.getTime() >= BETTING_DURATION_MS) {
+        throw new ApiError(409, 'CRASH_BETTING_CLOSED', 'Zakłady w tej rundzie są już zamknięte.');
+      }
+
+      const [sameRoundBet] = await tx.select({ id: crashBets.id })
+        .from(crashBets)
+        .where(and(
+          eq(crashBets.roundId, round.id),
+          eq(crashBets.userId, input.userId)
+        ))
+        .for('update')
+        .limit(1);
+
+      if (sameRoundBet) {
+        throw new ApiError(409, 'CRASH_BET_ALREADY_PLACED', 'Masz już zakład w tej rundzie Synapse Crash.');
+      }
+
+      const [countRow] = await tx.select({ value: count() })
+        .from(crashBets)
+        .where(eq(crashBets.roundId, round.id));
+      if ((countRow?.value ?? 0) >= MAX_BETS_PER_ROUND) {
+        throw new ApiError(409, 'CRASH_ROUND_FULL', 'Limit zakładów w tej rundzie został osiągnięty.');
+      }
+
+      const metricDate = now.toISOString().slice(0, 10);
+      const [dailyMetric] = await tx.select()
+        .from(playerDailyMetrics)
+        .where(and(
+          eq(playerDailyMetrics.userId, input.userId),
+          eq(playerDailyMetrics.metricDate, metricDate)
+        ))
+        .for('update')
+        .limit(1);
+
+      const settlement = calculateVirtualSettlement({
+        balanceMinor: wallet.balanceMinor,
+        betMinor: input.betMinor,
+        payoutMinor: 0,
+        maxStakeMinor: getMaxSlotStakeForAge(config.compliancePolicy, age),
+        dailyLossUsedMinor: dailyMetric?.lossMinor ?? 0,
+        playerDailyLossLimitMinor: controls.dailyLossLimitMinor,
+        productDailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor
+      });
+
+      await tx.update(wallets)
+        .set({ balanceMinor: settlement.balanceAfterRoundMinor, updatedAt: now })
+        .where(eq(wallets.userId, input.userId));
+
+      await tx.insert(ledgerEntries).values({
+        userId: input.userId,
+        roundId: null,
+        entryType: 'CRASH_BET',
+        amountMinor: -input.betMinor,
+        balanceAfterMinor: settlement.balanceAfterRoundMinor
+      });
+
+      if (dailyMetric) {
+        await tx.update(playerDailyMetrics)
+          .set({ lossMinor: settlement.dailyLossAfterMinor, updatedAt: now })
+          .where(eq(playerDailyMetrics.id, dailyMetric.id));
+      } else {
+        await tx.insert(playerDailyMetrics).values({
+          userId: input.userId,
+          metricDate,
+          lossMinor: settlement.dailyLossAfterMinor
+        });
+      }
+
+      await tx.update(playerControls)
+        .set({
+          playSessionStartedAt: playSession.startedAt,
+          lastActivityAt: now,
+          updatedAt: now
+        })
+        .where(eq(playerControls.userId, input.userId));
+
+      const [bet] = await tx.insert(crashBets).values({
+        roundId: round.id,
+        userId: input.userId,
+        idempotencyKey: input.idempotencyKey,
+        requestHash,
+        betMinor: input.betMinor,
+        autoCashoutCents,
+        payoutMinor: 0,
+        balanceAfterBetMinor: settlement.balanceAfterRoundMinor,
+        status: 'PLACED',
+        placedAt: now
+      }).returning({ id: crashBets.id });
+
+      if (!bet) {
+        throw new ApiError(500, 'CRASH_BET_PERSISTENCE_FAILED', 'Nie udało się zapisać zakładu.');
+      }
+
+      return {
+        betId: bet.id,
+        roundNumber: round.roundNumber,
+        balanceMinor: settlement.balanceAfterRoundMinor,
+        betMinor: input.betMinor,
+        status: 'PLACED'
+      };
+    });
+  }
+
+  public async cashout(
+    userId: string,
+    sessionId: string,
+    betId: string
+  ): Promise<CrashCashoutResult> {
+    return this.settleBet({
+      userId,
+      sessionId,
+      betId,
+      automatic: false
+    });
+  }
+
+  private async settleBet(input: {
+    userId: string;
+    sessionId?: string;
+    betId: string;
+    automatic: boolean;
+    automaticMultiplierCents?: number;
+  }): Promise<CrashCashoutResult> {
+    return db.transaction(async (tx) => {
+      const [user] = await tx.select({ id: users.id, disabledAt: users.disabledAt })
+        .from(users)
+        .where(eq(users.id, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!user || user.disabledAt) {
+        throw new ApiError(403, 'ACCOUNT_UNAVAILABLE', 'Konto jest niedostępne.');
+      }
+
+      if (input.sessionId) {
+        const [session] = await tx.select()
+          .from(authSessions)
+          .where(and(
+            eq(authSessions.id, input.sessionId),
+            eq(authSessions.userId, input.userId),
+            isNull(authSessions.endedAt)
+          ))
+          .for('update')
+          .limit(1);
+
+        if (!session || session.expiresAt.getTime() <= Date.now()) {
+          throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
+        }
+      }
+
+      const [controls] = await tx.select()
+        .from(playerControls)
+        .where(eq(playerControls.userId, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!controls) {
+        throw new ApiError(403, 'PLAYER_CONTROLS_MISSING', 'Nie można potwierdzić ustawień ochrony gracza.');
+      }
+
+      const [wallet] = await tx.select()
+        .from(wallets)
+        .where(eq(wallets.userId, input.userId))
+        .for('update')
+        .limit(1);
+
+      if (!wallet || wallet.currencyCode !== 'CHIPS') {
+        throw new ApiError(500, 'VIRTUAL_WALLET_UNAVAILABLE', 'Portfel wirtualny jest niedostępny.');
+      }
+
+      const [betLookup] = await tx.select()
+        .from(crashBets)
+        .where(and(
+          eq(crashBets.id, input.betId),
+          eq(crashBets.userId, input.userId)
+        ))
+        .limit(1);
+
+      if (!betLookup) {
+        throw new ApiError(404, 'CRASH_BET_NOT_FOUND', 'Nie znaleziono zakładu do wypłaty.');
+      }
+
+      if (betLookup.status === 'CASHED_OUT') {
+        return {
+          betId: betLookup.id,
+          roundNumber: (await tx.select({ roundNumber: crashRounds.roundNumber })
+            .from(crashRounds).where(eq(crashRounds.id, betLookup.roundId)).limit(1))[0]?.roundNumber ?? 0,
+          cashedOutAt: toPublicMultiplier(betLookup.cashoutCents ?? 100),
+          payoutMinor: betLookup.payoutMinor,
+          balanceMinor: betLookup.balanceAfterSettlementMinor ?? wallet.balanceMinor,
+          alreadySettled: true
+        };
+      }
+
+      if (betLookup.status !== 'PLACED') {
+        throw new ApiError(409, 'CRASH_BET_NOT_ACTIVE', 'Zakład nie jest już aktywny.');
+      }
+
+      const [round] = await tx.select()
+        .from(crashRounds)
+        .where(eq(crashRounds.id, betLookup.roundId))
+        .for('update')
+        .limit(1);
+
+      if (!round || round.phase !== 'FLYING') {
+        throw new ApiError(409, 'CRASH_ROUND_NOT_FLYING', 'Wypłata jest możliwa wyłącznie w trakcie lotu.');
+      }
+
+      const [bet] = await tx.select()
+        .from(crashBets)
+        .where(eq(crashBets.id, betLookup.id))
+        .for('update')
+        .limit(1);
+
+      if (!bet || bet.status !== 'PLACED') {
+        if (bet?.status === 'CASHED_OUT') {
+          return {
+            betId: bet.id,
+            roundNumber: round.roundNumber,
+            cashedOutAt: toPublicMultiplier(bet.cashoutCents ?? 100),
+            payoutMinor: bet.payoutMinor,
+            balanceMinor: bet.balanceAfterSettlementMinor ?? wallet.balanceMinor,
+            alreadySettled: true
+          };
+        }
+        throw new ApiError(409, 'CRASH_BET_NOT_ACTIVE', 'Zakład nie jest już aktywny.');
+      }
+
+      const now = new Date();
+      const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
+      const multiplierNowCents = currentMultiplierCents(elapsedMs);
+      const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
+      if (sha256Hex(serverSeed) !== round.serverSeedHash) {
+        throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
+      }
+      const crashPointCents = safeMultiplierCents(
+        computeCrashPoint(serverSeed, round.publicSalt),
+        'crashPoint'
+      );
+
+      let cashoutCents: number;
+      if (input.automatic) {
+        const target = input.automaticMultiplierCents;
+        if (
+          target === undefined ||
+          bet.autoCashoutCents !== target ||
+          target >= crashPointCents ||
+          target > multiplierNowCents
+        ) {
+          throw new ApiError(409, 'CRASH_AUTO_CASHOUT_NOT_READY', 'Automatyczny cashout nie osiągnął jeszcze progu.');
+        }
+        cashoutCents = target;
+      } else {
+        if (multiplierNowCents >= crashPointCents) {
+          throw new ApiError(409, 'CRASH_ALREADY_CRASHED', 'Runda właśnie uległa krachowi.');
+        }
+        cashoutCents = multiplierNowCents;
+      }
+
+      const cashedOutAt = toPublicMultiplier(cashoutCents);
+      const payoutMinor = calculateCrashPayoutMinor(bet.betMinor, cashedOutAt);
+      const balanceAfter = wallet.balanceMinor + payoutMinor;
+      assertSafeBalance(balanceAfter);
+
+      await tx.update(wallets)
+        .set({ balanceMinor: balanceAfter, updatedAt: now })
+        .where(eq(wallets.userId, input.userId));
+
+      await tx.insert(ledgerEntries).values({
+        userId: input.userId,
+        roundId: null,
+        entryType: 'CRASH_PAYOUT',
+        amountMinor: payoutMinor,
+        balanceAfterMinor: balanceAfter
+      });
+
+      const metricDate = now.toISOString().slice(0, 10);
+      const [dailyMetric] = await tx.select()
+        .from(playerDailyMetrics)
+        .where(and(
+          eq(playerDailyMetrics.userId, input.userId),
+          eq(playerDailyMetrics.metricDate, metricDate)
+        ))
+        .for('update')
+        .limit(1);
+
+      if (dailyMetric) {
+        await tx.update(playerDailyMetrics)
+          .set({
+            lossMinor: Math.max(0, dailyMetric.lossMinor - payoutMinor),
+            updatedAt: now
+          })
+          .where(eq(playerDailyMetrics.id, dailyMetric.id));
+      }
+
+      await tx.update(crashBets)
+        .set({
+          status: 'CASHED_OUT',
+          cashoutCents,
+          payoutMinor,
+          balanceAfterSettlementMinor: balanceAfter,
+          settledAt: now
+        })
+        .where(and(
+          eq(crashBets.id, bet.id),
+          eq(crashBets.status, 'PLACED')
+        ));
+
+      return {
+        betId: bet.id,
+        roundNumber: round.roundNumber,
+        cashedOutAt,
+        payoutMinor,
+        balanceMinor: balanceAfter,
+        alreadySettled: false
+      };
+    });
+  }
+
+  private schedule(delayMs: number): void {
+    if (!this.running) return;
+    this.timer = setTimeout(() => {
+      this.tickInFlight = this.runTick()
+        .catch(() => undefined)
+        .finally(() => {
+          this.tickInFlight = null;
+          this.schedule(TICK_INTERVAL_MS);
+        });
+    }, delayMs);
+    this.timer.unref();
+  }
+
+  private async runTick(): Promise<void> {
+    const transition = await db.transaction(async (tx) => {
+      const now = new Date();
+      const [state] = await tx.select()
+        .from(crashGameState)
+        .where(eq(crashGameState.id, GLOBAL_STATE_ID))
+        .for('update')
+        .limit(1);
+
+      if (!state) return null;
+      if (
+        state.coordinatorId !== this.coordinatorId &&
+        state.leaseUntil !== null &&
+        state.leaseUntil.getTime() > now.getTime()
+      ) {
+        return null;
+      }
+
+      await tx.update(crashGameState)
+        .set({
+          coordinatorId: this.coordinatorId,
+          leaseUntil: new Date(now.getTime() + COORDINATOR_LEASE_MS),
+          updatedAt: now
+        })
+        .where(eq(crashGameState.id, GLOBAL_STATE_ID));
+
+      let round = state.activeRoundId
+        ? (await tx.select().from(crashRounds)
+            .where(eq(crashRounds.id, state.activeRoundId))
+            .for('update').limit(1))[0]
+        : undefined;
+
+      if (!round) {
+        const created = await this.createNextRound(tx, state.nextRoundNumber, now);
+        await tx.update(crashGameState)
+          .set({
+            activeRoundId: created.id,
+            nextRoundNumber: state.nextRoundNumber + 1,
+            updatedAt: now
+          })
+          .where(eq(crashGameState.id, GLOBAL_STATE_ID));
+        round = created;
+      } else if (
+        round.phase === 'CRASHED' &&
+        round.crashedAt !== null &&
+        now.getTime() - round.crashedAt.getTime() >= POST_CRASH_PAUSE_MS
+      ) {
+        const created = await this.createNextRound(tx, state.nextRoundNumber, now);
+        await tx.update(crashGameState)
+          .set({
+            activeRoundId: created.id,
+            nextRoundNumber: state.nextRoundNumber + 1,
+            updatedAt: now
+          })
+          .where(eq(crashGameState.id, GLOBAL_STATE_ID));
+        round = created;
+      } else if (
+        round.phase === 'BETTING' &&
+        now.getTime() - round.phaseStartedAt.getTime() >= BETTING_DURATION_MS
+      ) {
+        const [updated] = await tx.update(crashRounds)
+          .set({ phase: 'FLYING', phaseStartedAt: now })
+          .where(and(
+            eq(crashRounds.id, round.id),
+            eq(crashRounds.phase, 'BETTING')
+          ))
+          .returning();
+        if (updated) round = updated;
+      }
+
+      if (round.phase !== 'FLYING') {
+        return { roundId: round.id, autoCashouts: [] as Array<{ userId: string; betId: string; target: number }>, shouldCrash: false };
+      }
+
+      const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
+      if (sha256Hex(serverSeed) !== round.serverSeedHash) {
+        throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
+      }
+
+      const crashPointCents = safeMultiplierCents(
+        computeCrashPoint(serverSeed, round.publicSalt),
+        'crashPoint'
+      );
+      const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
+      const multiplierNowCents = currentMultiplierCents(elapsedMs);
+      const eligible = await tx.select({
+        id: crashBets.id,
+        userId: crashBets.userId,
+        autoCashoutCents: crashBets.autoCashoutCents
+      })
+        .from(crashBets)
+        .where(and(
+          eq(crashBets.roundId, round.id),
+          eq(crashBets.status, 'PLACED'),
+          lte(crashBets.autoCashoutCents, multiplierNowCents),
+          lt(crashBets.autoCashoutCents, crashPointCents)
+        ))
+        .limit(MAX_BETS_PER_ROUND);
+
+      return {
+        roundId: round.id,
+        autoCashouts: eligible
+          .filter((bet) => bet.autoCashoutCents !== null)
+          .map((bet) => ({
+            userId: bet.userId,
+            betId: bet.id,
+            target: bet.autoCashoutCents as number
+          })),
+        shouldCrash: multiplierNowCents >= crashPointCents
+      };
+    });
+
+    if (!transition) return;
+
+    const settled = await Promise.allSettled(
+      transition.autoCashouts.map((bet) => this.settleBet({
+        userId: bet.userId,
+        betId: bet.betId,
+        automatic: true,
+        automaticMultiplierCents: bet.target
+      }))
+    );
+
+    const failedSettlement = settled.some((result) => result.status === 'rejected');
+    if (transition.shouldCrash && !failedSettlement) {
+      await this.finalizeRound(transition.roundId);
+    }
+
+    const publicState = await this.getPublicState();
+    this.io?.to(CRASH_ROOM).emit('crash:state', publicState);
+  }
+
+  private async finalizeRound(roundId: string): Promise<void> {
+    await db.transaction(async (tx) => {
+      const now = new Date();
+      const [state] = await tx.select()
+        .from(crashGameState)
+        .where(eq(crashGameState.id, GLOBAL_STATE_ID))
+        .for('update')
+        .limit(1);
+
+      if (!state || state.activeRoundId !== roundId) return;
+
+      const [round] = await tx.select()
+        .from(crashRounds)
+        .where(eq(crashRounds.id, roundId))
+        .for('update')
+        .limit(1);
+
+      if (!round || round.phase !== 'FLYING') return;
+
+      const serverSeed = decryptServerSeed(round.serverSeedCiphertext);
+      if (sha256Hex(serverSeed) !== round.serverSeedHash) {
+        throw new ApiError(503, 'CRASH_COMMITMENT_MISMATCH', 'Nie można potwierdzić zobowiązania rundy Crash.');
+      }
+
+      const crashPoint = computeCrashPoint(serverSeed, round.publicSalt);
+      const crashPointCents = safeMultiplierCents(crashPoint, 'crashPoint');
+      const elapsedMs = Math.max(0, now.getTime() - round.phaseStartedAt.getTime());
+      if (currentMultiplierCents(elapsedMs) < crashPointCents) return;
+
+      await tx.update(crashRounds)
+        .set({
+          phase: 'CRASHED',
+          crashPointCents,
+          revealedServerSeed: serverSeed,
+          crashedAt: now
+        })
+        .where(and(
+          eq(crashRounds.id, round.id),
+          eq(crashRounds.phase, 'FLYING')
+        ));
+
+      await tx.update(crashBets)
+        .set({ status: 'LOST', settledAt: now })
+        .where(and(
+          eq(crashBets.roundId, round.id),
+          eq(crashBets.status, 'PLACED')
+        ));
+    });
+  }
+
+  private async createNextRound(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    roundNumber: number,
+    now: Date
+  ) {
+    if (!Number.isSafeInteger(roundNumber) || roundNumber < 1) {
+      throw new ApiError(503, 'CRASH_ROUND_COUNTER_INVALID', 'Licznik rund Crash wymaga naprawy.');
+    }
+
+    const serverSeed = randomBytes(32).toString('hex');
+    const [round] = await tx.insert(crashRounds).values({
+      roundNumber,
+      phase: 'BETTING',
+      serverSeedCiphertext: encryptServerSeed(serverSeed),
+      serverSeedHash: sha256Hex(serverSeed),
+      publicSalt: randomBytes(16).toString('hex'),
+      phaseStartedAt: now,
+      createdAt: now
+    }).returning();
+
+    if (!round) {
+      throw new ApiError(500, 'CRASH_ROUND_CREATE_FAILED', 'Nie udało się utworzyć rundy Crash.');
+    }
+    return round;
+  }
+}
+
+export const crashGameLoop = new CrashGameLoop();
