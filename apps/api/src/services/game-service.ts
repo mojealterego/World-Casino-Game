@@ -187,6 +187,32 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
     if (controls.selfExcludedUntil && controls.selfExcludedUntil.getTime() > now.getTime()) {
       throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
     }
+    if (
+      controls.sessionStartedAt &&
+      now.getTime() - controls.sessionStartedAt.getTime() >= controls.sessionLimitMinutes * 60_000
+    ) {
+      throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto ustawiony limit czasu sesji.');
+    }
+
+    let effectiveDailyLossLimit = controls.dailyLossLimitMinor;
+    if (
+      controls.requestedDailyLossLimitMinor !== null &&
+      controls.requestedDailyLossLimitMinor !== undefined &&
+      controls.limitIncreaseAvailableAt !== null &&
+      controls.limitIncreaseAvailableAt !== undefined &&
+      controls.limitIncreaseAvailableAt.getTime() <= now.getTime()
+    ) {
+      effectiveDailyLossLimit = controls.requestedDailyLossLimitMinor;
+      await tx
+        .update(playerControls)
+        .set({
+          dailyLossLimitMinor: effectiveDailyLossLimit,
+          requestedDailyLossLimitMinor: null,
+          limitIncreaseAvailableAt: null,
+          updatedAt: now
+        })
+        .where(eq(playerControls.userId, input.userId));
+    }
 
     const [wallet] = await tx
       .select()
@@ -238,7 +264,7 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
 
     const lossSoFar = dailyMetric?.lossMinor ?? 0;
     const dailyRemaining = Math.max(0, Math.min(
-      controls.dailyLossLimitMinor,
+      effectiveDailyLossLimit,
       config.compliancePolicy.defaultDailyLossLimitMinor
     ) - lossSoFar);
 
@@ -284,7 +310,7 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
 
     const lossDelta = Math.max(0, -netDeltaMinor);
     if (lossSoFar + lossDelta > Math.min(
-      controls.dailyLossLimitMinor,
+      effectiveDailyLossLimit,
       config.compliancePolicy.defaultDailyLossLimitMinor
     )) {
       throw new ApiError(403, 'DAILY_LOSS_LIMIT', 'Runda przekroczyłaby dzienny limit ochronny.');
