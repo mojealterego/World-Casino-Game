@@ -271,7 +271,23 @@ export class CrashGameLoop {
       const point = computeCrashPoint(seed, round.publicSalt);
       multiplier = Math.min(multiplierAtElapsedMs(elapsed), point);
     } else {
-      multiplier = (round.crashPointCents ?? 100) / 100;
+      const revealedSeed = round.revealedServerSeed;
+      if (
+        !revealedSeed ||
+        computeLiveCrashCommitmentHash(revealedSeed, round.publicSalt) !== round.commitmentHash
+      ) {
+        throw new ApiError(503, 'CRASH_REVEAL_COMMITMENT_MISMATCH', 'Ujawniony seed rundy nie pasuje do commitmentu.');
+      }
+
+      const verifiedCrashPointCents = normalizeCrashMultiplierCents(
+        computeCrashPoint(revealedSeed, round.publicSalt),
+        'crashPoint'
+      );
+      if (verifiedCrashPointCents !== round.crashPointCents) {
+        throw new ApiError(503, 'CRASH_REVEAL_RESULT_MISMATCH', 'Zapisany punkt krachu nie zgadza się z wynikiem Provably Fair.');
+      }
+
+      multiplier = verifiedCrashPointCents / 100;
       crashPoint = multiplier;
     }
 
