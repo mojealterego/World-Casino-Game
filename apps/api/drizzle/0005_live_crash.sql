@@ -1,0 +1,61 @@
+CREATE TABLE "crash_game_state" (
+  "id" integer PRIMARY KEY DEFAULT 1 NOT NULL,
+  "next_round_number" bigint DEFAULT 1 NOT NULL,
+  "active_round_id" uuid,
+  "coordinator_id" varchar(36),
+  "lease_until" timestamptz,
+  "updated_at" timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT "crash_game_state_singleton" CHECK ("id" = 1),
+  CONSTRAINT "crash_game_state_round_positive" CHECK ("next_round_number" > 0)
+);
+--> statement-breakpoint
+CREATE TABLE "crash_rounds" (
+  "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  "round_number" bigint NOT NULL,
+  "phase" varchar(12) NOT NULL,
+  "server_seed_ciphertext" text NOT NULL,
+  "server_seed_hash" varchar(64) NOT NULL,
+  "revealed_server_seed" text,
+  "public_salt" varchar(64) NOT NULL,
+  "crash_point_cents" integer,
+  "phase_started_at" timestamptz NOT NULL,
+  "crashed_at" timestamptz,
+  "created_at" timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT "crash_rounds_phase_valid" CHECK ("phase" IN ('BETTING', 'FLYING', 'CRASHED')),
+  CONSTRAINT "crash_rounds_number_positive" CHECK ("round_number" > 0),
+  CONSTRAINT "crash_rounds_point_valid" CHECK ("crash_point_cents" IS NULL OR "crash_point_cents" BETWEEN 100 AND 1000000)
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX "crash_rounds_number_unique" ON "crash_rounds" USING btree ("round_number");
+--> statement-breakpoint
+CREATE INDEX "crash_rounds_phase_created_idx" ON "crash_rounds" USING btree ("phase", "created_at");
+--> statement-breakpoint
+CREATE TABLE "crash_bets" (
+  "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  "round_id" uuid NOT NULL,
+  "user_id" uuid NOT NULL,
+  "idempotency_key" varchar(128) NOT NULL,
+  "request_hash" varchar(64) NOT NULL,
+  "bet_minor" bigint NOT NULL,
+  "auto_cashout_cents" integer,
+  "cashout_cents" integer,
+  "payout_minor" bigint DEFAULT 0 NOT NULL,
+  "status" varchar(12) DEFAULT 'PLACED' NOT NULL,
+  "placed_at" timestamptz DEFAULT now() NOT NULL,
+  "settled_at" timestamptz,
+  CONSTRAINT "crash_bets_amount_positive" CHECK ("bet_minor" > 0),
+  CONSTRAINT "crash_bets_payout_non_negative" CHECK ("payout_minor" >= 0),
+  CONSTRAINT "crash_bets_status_valid" CHECK ("status" IN ('PLACED', 'CASHED_OUT', 'LOST')),
+  CONSTRAINT "crash_bets_auto_cashout_valid" CHECK ("auto_cashout_cents" IS NULL OR "auto_cashout_cents" BETWEEN 101 AND 1000000),
+  CONSTRAINT "crash_bets_cashout_valid" CHECK ("cashout_cents" IS NULL OR "cashout_cents" BETWEEN 100 AND 1000000),
+  CONSTRAINT "crash_bets_round_id_crash_rounds_id_fk" FOREIGN KEY ("round_id") REFERENCES "crash_rounds"("id") ON DELETE RESTRICT,
+  CONSTRAINT "crash_bets_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE RESTRICT
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX "crash_bets_round_user_unique" ON "crash_bets" USING btree ("round_id", "user_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "crash_bets_user_idempotency_unique" ON "crash_bets" USING btree ("user_id", "idempotency_key");
+--> statement-breakpoint
+CREATE INDEX "crash_bets_round_status_idx" ON "crash_bets" USING btree ("round_id", "status");
+--> statement-breakpoint
+CREATE INDEX "crash_bets_user_placed_idx" ON "crash_bets" USING btree ("user_id", "placed_at");
