@@ -1,9 +1,9 @@
 /**
  * Public entry point for @neuro/shared.
  *
- * Use .js specifiers in TypeScript source so emitted ESM imports resolve
- * correctly in Node. TypeScript's Bundler/NodeNext resolution maps these
- * specifiers back to the corresponding .ts source files during compilation.
+ * Source imports intentionally use .ts extensions. The package tsconfig enables
+ * rewriteRelativeImportExtensions so emitted ESM and declaration files resolve
+ * against the generated .js modules.
  */
-export * from './compliance.js';
-export * from './schemas.js';
+export * from './compliance.ts';
+export * from './schemas.ts';
