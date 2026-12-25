@@ -539,24 +539,16 @@ export class CrashGameLoop {
     automaticMultiplierCents?: number;
   }): Promise<CrashCashoutResult> {
     return db.transaction(async (tx) => {
-      const [user] = await tx.select({ id: users.id, disabledAt: users.disabledAt })
+      // A placed wager is a committed obligation. Account disablement,
+      // logout and self-exclusion after placement must not erase its outcome.
+      const [user] = await tx.select({ id: users.id })
         .from(users)
         .where(eq(users.id, input.userId))
         .for('update')
         .limit(1);
 
-      if (!user || user.disabledAt) {
-        throw new ApiError(403, 'ACCOUNT_UNAVAILABLE', 'Konto jest niedostępne.');
-      }
-
-      const [controls] = await tx.select()
-        .from(playerControls)
-        .where(eq(playerControls.userId, input.userId))
-        .for('update')
-        .limit(1);
-
-      if (!controls) {
-        throw new ApiError(403, 'PLAYER_CONTROLS_MISSING', 'Nie można potwierdzić ustawień ochrony gracza.');
+      if (!user) {
+        throw new ApiError(404, 'ACCOUNT_NOT_FOUND', 'Nie znaleziono właściciela zakładu.');
       }
 
       const [wallet] = await tx.select()
@@ -655,7 +647,14 @@ export class CrashGameLoop {
         if (multiplierNowCents >= crashPointCents) {
           throw new ApiError(409, 'CRASH_ALREADY_CRASHED', 'Runda właśnie uległa krachowi.');
         }
-        cashoutCents = multiplierNowCents;
+
+        // If an auto-cashout threshold has already been reached, the
+        // configured threshold wins over a later manual click.
+        cashoutCents = bet.autoCashoutCents !== null &&
+          bet.autoCashoutCents <= multiplierNowCents &&
+          bet.autoCashoutCents < crashPointCents
+          ? bet.autoCashoutCents
+          : multiplierNowCents;
       }
 
       const cashedOutAt = toPublicMultiplier(cashoutCents);
@@ -684,14 +683,16 @@ export class CrashGameLoop {
         .for('update')
         .limit(1);
 
-      if (dailyMetric) {
-        await tx.update(playerDailyMetrics)
-          .set({
-            lossMinor: Math.max(0, dailyMetric.lossMinor - payoutMinor),
-            updatedAt: now
-          })
-          .where(eq(playerDailyMetrics.id, dailyMetric.id));
+      if (!dailyMetric) {
+        throw new ApiError(503, 'CRASH_DAILY_METRIC_MISSING', 'Nie można bezpiecznie zaktualizować dziennego limitu strat.');
       }
+
+      await tx.update(playerDailyMetrics)
+        .set({
+          lossMinor: Math.max(0, dailyMetric.lossMinor - payoutMinor),
+          updatedAt: now
+        })
+        .where(eq(playerDailyMetrics.id, dailyMetric.id));
 
       await tx.update(crashBets)
         .set({
