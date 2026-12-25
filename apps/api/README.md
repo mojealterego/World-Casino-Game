@@ -27,9 +27,9 @@ openssl rand -base64 48
 openssl rand -base64 32
 ```
 
-Set the first value as `JWT_SECRET`, the second as `SEED_ENCRYPTION_KEY`, and set `DATABASE_SSL=true`. Configure a PostgreSQL connection URL that uses verified TLS for production and keep its CA trust chain available to Node.js. Do not expose PostgreSQL or Redis directly to the public internet.
+Set the first value as `JWT_SECRET`, the second as `SEED_ENCRYPTION_KEY`, and set `DATABASE_SSL=true`. Production also requires a `rediss://` Redis URL and HTTPS-only values in `CORS_ORIGIN`. Configure a PostgreSQL connection URL that uses verified TLS and keep its CA trust chain available to Node.js. Do not expose PostgreSQL or Redis directly to the public internet. The Socket.IO Redis adapter uses the same TLS-protected Redis deployment; protect its pub/sub credentials and network path because the adapter channel is trusted infrastructure, not an end-to-end encrypted client channel.
 
-The application loads `.env` from `apps/api` first and then the repository root. Existing process variables take precedence. Set an independent `METRICS_TOKEN` of at least 32 characters to enable `/internal/metrics`; otherwise the endpoint is hidden (404).
+The application loads `.env` from `apps/api` first and then the repository root. Existing process variables take precedence. Set an independent `METRICS_TOKEN` of at least 32 characters (for example `openssl rand -base64 48`) to enable `/internal/metrics`; otherwise the endpoint is hidden (404).
 
 ## HTTP endpoints
 
@@ -112,6 +112,6 @@ The API unit tests cover seed encryption, password hashing, deterministic reques
 
 - Synapse Crash exposes automatic cash-out settlement; a continuous server-driven live crash round lifecycle and manual cash-out arbitration are not implemented yet.
 - Daily loss accounting currently uses UTC calendar days. Any regulated deployment needs the relevant jurisdiction's authoritative day boundary and rule set.
-- Continuous play time is persisted independently of JWT sessions. Re-login does not reset the clock; it resets only after 15 minutes without a successful game round.
+- Continuous play time is persisted independently of JWT sessions. Re-login does not reset the clock; it resets only after 15 minutes without a successful game round. The birth date is a self-declared registration attribute in this social-only build, not a verified KYC age assertion.
 - Game history is capped at 50 recent rounds and inventory at 100 items; cursor pagination is not implemented.
 - Email verification, password recovery, account deletion, audit export, fraud/AML workflows and external player-exclusion integrations are outside this backend increment.
