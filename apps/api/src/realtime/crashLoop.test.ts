@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../core/errors.ts';
 import {
   getCrashMultiplierCents,
-  normalizeCrashMultiplierCents
+  normalizeCrashMultiplierCents,
+  resolveCrashCashoutCents
 } from './crashLoop.ts';
 
 describe('live crash multiplier arithmetic', () => {
@@ -36,5 +37,60 @@ describe('live crash multiplier arithmetic', () => {
   it('rejects invalid elapsed durations', () => {
     expect(() => getCrashMultiplierCents(-1)).toThrow(RangeError);
     expect(() => getCrashMultiplierCents(Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe('live crash cashout arbitration', () => {
+  it('settles a manual click at the configured auto-cashout threshold once reached', () => {
+    expect(resolveCrashCashoutCents({
+      automatic: false,
+      configuredAutoCashoutCents: 150,
+      currentMultiplierCents: 183,
+      crashPointCents: 240
+    })).toBe(150);
+  });
+
+  it('allows manual cashout before an unreachable automatic threshold', () => {
+    expect(resolveCrashCashoutCents({
+      automatic: false,
+      configuredAutoCashoutCents: 300,
+      currentMultiplierCents: 183,
+      crashPointCents: 240
+    })).toBe(183);
+  });
+
+  it('rejects manual cashout at or beyond the crash point', () => {
+    expect(() => resolveCrashCashoutCents({
+      automatic: false,
+      configuredAutoCashoutCents: null,
+      currentMultiplierCents: 240,
+      crashPointCents: 240
+    })).toThrowError(expect.objectContaining({ code: 'CRASH_ALREADY_CRASHED' }));
+  });
+
+  it('requires the exact configured automatic threshold to be reached before crash', () => {
+    expect(resolveCrashCashoutCents({
+      automatic: true,
+      configuredAutoCashoutCents: 150,
+      automaticMultiplierCents: 150,
+      currentMultiplierCents: 183,
+      crashPointCents: 240
+    })).toBe(150);
+
+    expect(() => resolveCrashCashoutCents({
+      automatic: true,
+      configuredAutoCashoutCents: 150,
+      automaticMultiplierCents: 150,
+      currentMultiplierCents: 149,
+      crashPointCents: 240
+    })).toThrowError(expect.objectContaining({ code: 'CRASH_AUTO_CASHOUT_NOT_READY' }));
+
+    expect(() => resolveCrashCashoutCents({
+      automatic: true,
+      configuredAutoCashoutCents: 150,
+      automaticMultiplierCents: 150,
+      currentMultiplierCents: 183,
+      crashPointCents: 150
+    })).toThrowError(expect.objectContaining({ code: 'CRASH_AUTO_CASHOUT_NOT_READY' }));
   });
 });
