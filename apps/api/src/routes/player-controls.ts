@@ -4,7 +4,7 @@ import { UpdateLimitsSchema } from '@neuro/shared';
 import { ApiError } from '../core/errors.ts';
 import { config } from '../config.ts';
 import { db } from '../db/client.ts';
-import { authSessions, playerControls } from '../db/schema.ts';
+import { authSessions, playerControls, users } from '../db/schema.ts';
 import { publishSessionRevocations } from '../infra/session-revocation.ts';
 
 export async function registerPlayerControlRoutes(app: FastifyInstance): Promise<void> {
@@ -53,6 +53,32 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
 
     const updateResult = await db.transaction(async (tx) => {
       const revokedSessionIds: string[] = [];
+
+      // Keep the global lock order consistent with login and game settlement:
+      // user -> auth sessions -> player controls.
+      const [lockedUser] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, request.user.sub))
+        .for('update')
+        .limit(1);
+      if (!lockedUser) {
+        throw new ApiError(404, 'ACCOUNT_NOT_FOUND', 'Konto nie istnieje.');
+      }
+
+      const activeSessions = await tx
+        .select({
+          id: authSessions.id,
+          createdAt: authSessions.createdAt,
+          expiresAt: authSessions.expiresAt
+        })
+        .from(authSessions)
+        .where(and(
+          eq(authSessions.userId, request.user.sub),
+          isNull(authSessions.endedAt)
+        ))
+        .for('update');
+
       const [current] = await tx
         .select()
         .from(playerControls)
@@ -89,20 +115,7 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
 
       const sessionLimitMinutes = input.sessionLimitMinutes ?? current.sessionLimitMinutes;
       if (input.sessionLimitMinutes !== undefined) {
-        const sessions = await tx
-          .select({
-            id: authSessions.id,
-            createdAt: authSessions.createdAt,
-            expiresAt: authSessions.expiresAt
-          })
-          .from(authSessions)
-          .where(and(
-            eq(authSessions.userId, request.user.sub),
-            isNull(authSessions.endedAt)
-          ))
-          .for('update');
-
-        for (const session of sessions) {
+        for (const session of activeSessions) {
           const requestedExpiry = new Date(
             session.createdAt.getTime() + sessionLimitMinutes * 60_000
           );
@@ -126,15 +139,6 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
         if (!selfExcludedUntil || requestedEnd.getTime() > selfExcludedUntil.getTime()) {
           selfExcludedUntil = requestedEnd;
         }
-
-        const activeSessions = await tx
-          .select({ id: authSessions.id })
-          .from(authSessions)
-          .where(and(
-            eq(authSessions.userId, request.user.sub),
-            isNull(authSessions.endedAt)
-          ))
-          .for('update');
 
         for (const session of activeSessions) {
           await tx.update(authSessions)
