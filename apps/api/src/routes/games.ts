@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import {
   CrashBetSchema,
+  CrashCashoutSchema,
   OpenCaseSchema,
   SpinCascadeSchema,
   SpinRouletteSchema
@@ -13,8 +14,67 @@ import {
   spinQuantumRoulette
 } from '@neuro/game-engine';
 import { executeGameRound } from '../services/game-service.ts';
+import { crashGameLoop } from '../realtime/crashLoop.ts';
 
 export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/v1/games/synapse-crash/live', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
+  }, async (_request, reply) => {
+    return reply.send(await crashGameLoop.getPublicState());
+  });
+
+  app.post('/v1/games/synapse-crash/live/bet', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const parsed = CrashBetSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Parametry zakładu Live Synapse Crash są nieprawidłowe.',
+          issues: parsed.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message
+          }))
+        }
+      });
+    }
+
+    const result = await crashGameLoop.placeBet({
+      userId: request.user.sub,
+      sessionId: request.user.sid,
+      betMinor: parsed.data.betMinor,
+      idempotencyKey: parsed.data.idempotencyKey,
+      ...(parsed.data.autoCashoutMultiplier === undefined
+        ? {}
+        : { autoCashoutMultiplier: parsed.data.autoCashoutMultiplier })
+    });
+    return reply.code(201).send(result);
+  });
+
+  app.post('/v1/games/synapse-crash/live/cashout', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const parsed = CrashCashoutSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Identyfikator zakładu do wypłaty jest nieprawidłowy.'
+        }
+      });
+    }
+
+    return reply.send(await crashGameLoop.cashout(
+      request.user.sub,
+      request.user.sid,
+      parsed.data.betId
+    ));
+  });
+
   app.post('/v1/games/synapse-crash/auto-bet', {
     preHandler: app.authenticate,
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
