@@ -83,41 +83,45 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.decorate('authenticate', async (request, reply) => {
     try {
       await request.jwtVerify();
-      const sessionId = request.user.sid;
-      if (typeof sessionId !== 'string' || sessionId.length === 0) {
-        reply.code(401).send({
-          error: {
-            code: 'UNAUTHENTICATED',
-            message: 'Token nie zawiera identyfikatora sesji.'
-          }
-        });
-        return;
-      }
-
-      const [session] = await db
-        .select({ id: authSessions.id })
-        .from(authSessions)
-        .where(and(
-          eq(authSessions.id, sessionId),
-          eq(authSessions.userId, request.user.sub),
-          isNull(authSessions.endedAt),
-          gt(authSessions.expiresAt, new Date())
-        ))
-        .limit(1);
-
-      if (!session) {
-        reply.code(401).send({
-          error: {
-            code: 'SESSION_EXPIRED',
-            message: 'Sesja wygasła lub została unieważniona.'
-          }
-        });
-      }
     } catch {
       reply.code(401).send({
         error: {
           code: 'UNAUTHENTICATED',
           message: 'Wymagane jest poprawne uwierzytelnienie.'
+        }
+      });
+      return;
+    }
+
+    const sessionId = request.user.sid;
+    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+      reply.code(401).send({
+        error: {
+          code: 'UNAUTHENTICATED',
+          message: 'Token nie zawiera identyfikatora sesji.'
+        }
+      });
+      return;
+    }
+
+    // Database errors deliberately propagate to Fastify's error handler.
+    // A DB outage must never be disguised as an invalid token.
+    const [session] = await db
+      .select({ id: authSessions.id })
+      .from(authSessions)
+      .where(and(
+        eq(authSessions.id, sessionId),
+        eq(authSessions.userId, request.user.sub),
+        isNull(authSessions.endedAt),
+        gt(authSessions.expiresAt, new Date())
+      ))
+      .limit(1);
+
+    if (!session) {
+      reply.code(401).send({
+        error: {
+          code: 'SESSION_EXPIRED',
+          message: 'Sesja wygasła lub została unieważniona.'
         }
       });
     }
