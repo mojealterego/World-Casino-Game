@@ -7,6 +7,7 @@ import { sha256Hex } from '@neuro/game-engine';
 import { ApiError } from '../core/errors.ts';
 import { createRequestHash } from '../core/request-hash.ts';
 import { calculateVirtualSettlement } from '../core/settlement.ts';
+import { resolvePlaySession } from '../core/play-session.ts';
 import { config } from '../config.ts';
 import { db } from '../db/client.ts';
 import {
@@ -185,6 +186,17 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
     if (controls.selfExcludedUntil && controls.selfExcludedUntil.getTime() > now.getTime()) {
       throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
     }
+
+    const playSession = resolvePlaySession({
+      startedAt: controls.playSessionStartedAt,
+      lastActivityAt: controls.lastActivityAt,
+      now,
+      limitMinutes: controls.sessionLimitMinutes
+    });
+    if (playSession.expired) {
+      throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
+    }
+
     let effectiveDailyLossLimit = controls.dailyLossLimitMinor;
     if (
       controls.requestedDailyLossLimitMinor !== null &&
@@ -357,6 +369,15 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       .update(seedSessions)
       .set({ nextNonce: nonce + 1 })
       .where(eq(seedSessions.id, activeSeed.id));
+
+    await tx
+      .update(playerControls)
+      .set({
+        playSessionStartedAt: playSession.startedAt,
+        lastActivityAt: now,
+        updatedAt: now
+      })
+      .where(eq(playerControls.userId, input.userId));
 
     const response: GameResponse = {
       roundId: round.id,
