@@ -5,6 +5,7 @@ import { ApiError } from '../core/errors.ts';
 import { config } from '../config.ts';
 import { db } from '../db/client.ts';
 import { authSessions, playerControls } from '../db/schema.ts';
+import { publishSessionRevocations } from '../infra/session-revocation.ts';
 
 export async function registerPlayerControlRoutes(app: FastifyInstance): Promise<void> {
   app.get('/v1/player-controls', {
@@ -50,7 +51,8 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
     const input = parsed.data;
     const now = new Date();
 
-    const updatedControls = await db.transaction(async (tx) => {
+    const updateResult = await db.transaction(async (tx) => {
+      const revokedSessionIds: string[] = [];
       const [current] = await tx
         .select()
         .from(playerControls)
@@ -109,6 +111,7 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
             await tx.update(authSessions)
               .set({ endedAt: now })
               .where(eq(authSessions.id, session.id));
+            revokedSessionIds.push(session.id);
           } else {
             await tx.update(authSessions)
               .set({ expiresAt })
@@ -122,6 +125,22 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
         const requestedEnd = new Date(now.getTime() + input.selfExcludeMinutes * 60_000);
         if (!selfExcludedUntil || requestedEnd.getTime() > selfExcludedUntil.getTime()) {
           selfExcludedUntil = requestedEnd;
+        }
+
+        const activeSessions = await tx
+          .select({ id: authSessions.id })
+          .from(authSessions)
+          .where(and(
+            eq(authSessions.userId, request.user.sub),
+            isNull(authSessions.endedAt)
+          ))
+          .for('update');
+
+        for (const session of activeSessions) {
+          await tx.update(authSessions)
+            .set({ endedAt: now })
+            .where(eq(authSessions.id, session.id));
+          revokedSessionIds.push(session.id);
         }
       }
 
@@ -138,15 +157,19 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
         .where(eq(playerControls.userId, request.user.sub));
 
       return {
-        dailyLossLimitMinor,
-        requestedDailyLossLimitMinor,
-        limitIncreaseAvailableAt,
-        sessionLimitMinutes,
-        selfExcludedUntil
+        controls: {
+          dailyLossLimitMinor,
+          requestedDailyLossLimitMinor,
+          limitIncreaseAvailableAt,
+          sessionLimitMinutes,
+          selfExcludedUntil
+        },
+        revokedSessionIds
       };
     });
 
+    await publishSessionRevocations(updateResult.revokedSessionIds);
     request.log.info({ event: 'player_controls_updated', userId: request.user.sub });
-    return reply.send(updatedControls);
+    return reply.send(updateResult.controls);
   });
 }
