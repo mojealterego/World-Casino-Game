@@ -930,11 +930,11 @@ export class CrashGameLoop {
   }
 
   private async createNextRound(
-    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    tx: Pick<typeof db, 'insert'>,
     roundNumber: number,
     now: Date
   ) {
-    if (!Number.isSafeInteger(roundNumber) || roundNumber < 1) {
+    if (!Number.isSafeInteger(roundNumber) || roundNumber < 1 || roundNumber >= Number.MAX_SAFE_INTEGER) {
       throw new ApiError(503, 'CRASH_ROUND_COUNTER_INVALID', 'Licznik rund Crash wymaga naprawy.');
     }
 
