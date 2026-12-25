@@ -57,7 +57,8 @@ export interface CrashPublicState {
   history: Array<{
     roundNumber: number;
     crashPoint: number;
-    roundHash: string;
+    serverSeed: string;
+    serverSeedHash: string;
     publicSalt: string;
   }>;
 }
@@ -240,6 +241,7 @@ export class CrashGameLoop {
       roundNumber: crashRounds.roundNumber,
       crashPointCents: crashRounds.crashPointCents,
       revealedServerSeed: crashRounds.revealedServerSeed,
+      serverSeedHash: crashRounds.serverSeedHash,
       publicSalt: crashRounds.publicSalt
     })
       .from(crashRounds)
@@ -250,7 +252,8 @@ export class CrashGameLoop {
     const history = historyRows.slice(-12).reverse().map((entry) => ({
       roundNumber: entry.roundNumber,
       crashPoint: (entry.crashPointCents ?? 100) / 100,
-      roundHash: entry.revealedServerSeed ?? '',
+      serverSeed: entry.revealedServerSeed ?? '',
+      serverSeedHash: entry.serverSeedHash,
       publicSalt: entry.publicSalt
     }));
 
