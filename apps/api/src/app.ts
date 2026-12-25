@@ -14,6 +14,7 @@ import { registerFairnessRoutes } from './routes/fairness.ts';
 import { registerGameRoutes } from './routes/games.ts';
 import { registerHealthRoutes } from './routes/health.ts';
 import { registerHistoryRoutes } from './routes/history.ts';
+import { registerPlayerControlRoutes } from './routes/player-controls.ts';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -181,6 +182,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerFairnessRoutes(app);
   await registerGameRoutes(app);
   await registerHistoryRoutes(app);
+  await registerPlayerControlRoutes(app);
 
   return app;
 }
