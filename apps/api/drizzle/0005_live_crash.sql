@@ -23,7 +23,8 @@ CREATE TABLE "crash_rounds" (
   "created_at" timestamptz DEFAULT now() NOT NULL,
   CONSTRAINT "crash_rounds_phase_valid" CHECK ("phase" IN ('BETTING', 'FLYING', 'CRASHED')),
   CONSTRAINT "crash_rounds_number_positive" CHECK ("round_number" > 0),
-  CONSTRAINT "crash_rounds_point_valid" CHECK ("crash_point_cents" IS NULL OR "crash_point_cents" BETWEEN 100 AND 1000000)
+  CONSTRAINT "crash_rounds_point_valid" CHECK ("crash_point_cents" IS NULL OR "crash_point_cents" BETWEEN 100 AND 1000000),
+  CONSTRAINT "crash_rounds_phase_fields_valid" CHECK (("phase" = 'CRASHED' AND "crashed_at" IS NOT NULL AND "crash_point_cents" IS NOT NULL AND "revealed_server_seed" IS NOT NULL) OR ("phase" <> 'CRASHED' AND "crashed_at" IS NULL AND "crash_point_cents" IS NULL AND "revealed_server_seed" IS NULL))
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX "crash_rounds_number_unique" ON "crash_rounds" USING btree ("round_number");
@@ -46,11 +47,14 @@ CREATE TABLE "crash_bets" (
   "status" varchar(12) DEFAULT 'PLACED' NOT NULL,
   "placed_at" timestamptz DEFAULT now() NOT NULL,
   "settled_at" timestamptz,
-  CONSTRAINT "crash_bets_amount_positive" CHECK ("bet_minor" > 0),
+  CONSTRAINT "crash_bets_amount_positive" CHECK ("bet_minor" BETWEEN 100 AND 100000),
   CONSTRAINT "crash_bets_payout_non_negative" CHECK ("payout_minor" >= 0),
+  CONSTRAINT "crash_bets_balance_after_bet_valid" CHECK ("balance_after_bet_minor" BETWEEN 0 AND 9007199254740991),
+  CONSTRAINT "crash_bets_balance_after_settlement_valid" CHECK ("balance_after_settlement_minor" IS NULL OR "balance_after_settlement_minor" BETWEEN 0 AND 9007199254740991),
   CONSTRAINT "crash_bets_status_valid" CHECK ("status" IN ('PLACED', 'CASHED_OUT', 'LOST')),
   CONSTRAINT "crash_bets_auto_cashout_valid" CHECK ("auto_cashout_cents" IS NULL OR "auto_cashout_cents" BETWEEN 101 AND 1000000),
   CONSTRAINT "crash_bets_cashout_valid" CHECK ("cashout_cents" IS NULL OR "cashout_cents" BETWEEN 100 AND 1000000),
+  CONSTRAINT "crash_bets_settlement_fields_valid" CHECK (("status" = 'PLACED' AND "cashout_cents" IS NULL AND "payout_minor" = 0 AND "settled_at" IS NULL AND "balance_after_settlement_minor" IS NULL) OR ("status" = 'CASHED_OUT' AND "cashout_cents" IS NOT NULL AND "payout_minor" > 0 AND "settled_at" IS NOT NULL AND "balance_after_settlement_minor" IS NOT NULL) OR ("status" = 'LOST' AND "cashout_cents" IS NULL AND "payout_minor" = 0 AND "settled_at" IS NOT NULL AND "balance_after_settlement_minor" IS NULL)),
   CONSTRAINT "crash_bets_round_id_crash_rounds_id_fk" FOREIGN KEY ("round_id") REFERENCES "crash_rounds"("id") ON DELETE RESTRICT,
   CONSTRAINT "crash_bets_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE RESTRICT
 );
