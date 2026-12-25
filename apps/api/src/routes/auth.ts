@@ -218,6 +218,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const [controls] = await tx
         .select({
           sessionLimitMinutes: playerControls.sessionLimitMinutes,
+          requestedSessionLimitMinutes: playerControls.requestedSessionLimitMinutes,
+          sessionLimitIncreaseAvailableAt: playerControls.sessionLimitIncreaseAvailableAt,
           playSessionStartedAt: playerControls.playSessionStartedAt,
           lastActivityAt: playerControls.lastActivityAt
         })
@@ -226,7 +228,26 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         .for('update')
         .limit(1);
 
-      const sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
+      let sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
+      if (
+        controls?.requestedSessionLimitMinutes !== null &&
+        controls?.requestedSessionLimitMinutes !== undefined &&
+        controls.sessionLimitIncreaseAvailableAt !== null &&
+        controls.sessionLimitIncreaseAvailableAt !== undefined &&
+        controls.sessionLimitIncreaseAvailableAt.getTime() <= now.getTime()
+      ) {
+        sessionLimitMinutes = controls.requestedSessionLimitMinutes;
+        await tx
+          .update(playerControls)
+          .set({
+            sessionLimitMinutes,
+            requestedSessionLimitMinutes: null,
+            sessionLimitIncreaseAvailableAt: null,
+            updatedAt: now
+          })
+          .where(eq(playerControls.userId, account.id));
+      }
+
       const playSession = resolvePlaySession({
         startedAt: controls?.playSessionStartedAt ?? now,
         lastActivityAt: controls?.lastActivityAt ?? now,
