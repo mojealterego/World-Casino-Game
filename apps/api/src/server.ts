@@ -1,37 +1,73 @@
+import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.ts';
 import { config } from './config.ts';
 import { closeDatabase, pool } from './db/client.ts';
 import { closeRedis, connectRedis } from './infra/redis.ts';
-import { createRealtimeHub } from './realtime/hub.ts';
-import { startEventLoopMonitoring, stopEventLoopMonitoring } from './observability/metrics.ts';
+import { createRealtimeHub, type RealtimeHub } from './realtime/hub.ts';
+import {
+  startEventLoopMonitoring,
+  stopEventLoopMonitoring
+} from './observability/metrics.ts';
 
 async function main(): Promise<void> {
-  await connectRedis();
-  await pool.query('SELECT 1');
-  startEventLoopMonitoring();
-
-  const app = await buildApp();
-  const realtime = await createRealtimeHub(app);
-
+  let app: FastifyInstance | undefined;
+  let realtime: RealtimeHub | undefined;
+  let redisInitialized = false;
+  let databaseInitialized = false;
+  let metricsStarted = false;
   let shuttingDown = false;
-  const shutdown = async (signal: string): Promise<void> => {
+
+  const shutdown = async (reason: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    app.log.info({ event: 'shutdown_started', signal });
 
-    try {
-      await realtime.close();
+    app?.log.info({ event: 'shutdown_started', reason });
+    const failures: string[] = [];
+
+    if (realtime) {
+      try {
+        await realtime.close();
+      } catch (error) {
+        failures.push(error instanceof Error ? error.name : 'RealtimeCloseError');
+      }
+    }
+
+    if (metricsStarted) {
       stopEventLoopMonitoring();
-      await app.close();
-      await closeDatabase();
-      await closeRedis();
-      app.log.info({ event: 'shutdown_completed', signal });
-    } catch (error) {
-      app.log.error({
-        event: 'shutdown_failed',
-        errorName: error instanceof Error ? error.name : 'UnknownError'
-      });
+      metricsStarted = false;
+    }
+
+    if (app) {
+      try {
+        await app.close();
+      } catch (error) {
+        failures.push(error instanceof Error ? error.name : 'FastifyCloseError');
+      }
+    }
+
+    if (databaseInitialized) {
+      try {
+        await closeDatabase();
+        databaseInitialized = false;
+      } catch (error) {
+        failures.push(error instanceof Error ? error.name : 'PostgresCloseError');
+      }
+    }
+
+    if (redisInitialized) {
+      try {
+        await closeRedis();
+        redisInitialized = false;
+      } catch (error) {
+        failures.push(error instanceof Error ? error.name : 'RedisCloseError');
+      }
+    }
+
+    if (failures.length > 0) {
+      app?.log.error({ event: 'shutdown_incomplete', failures });
       process.exitCode = 1;
+    } else {
+      app?.log.info({ event: 'shutdown_completed', reason });
     }
   };
 
@@ -42,19 +78,36 @@ async function main(): Promise<void> {
     void shutdown('SIGTERM');
   });
 
-  await app.listen({
-    host: config.HOST,
-    port: config.PORT
-  });
+  try {
+    await connectRedis();
+    redisInitialized = true;
 
-  app.log.info({
-    event: 'api_started',
-    host: config.HOST,
-    port: config.PORT,
-    realtime: true,
-    walletCurrency: 'CHIPS',
-    realMoneyEnabled: false
-  });
+    await pool.query('SELECT 1');
+    databaseInitialized = true;
+
+    startEventLoopMonitoring();
+    metricsStarted = true;
+
+    app = await buildApp();
+    realtime = await createRealtimeHub(app);
+
+    await app.listen({
+      host: config.HOST,
+      port: config.PORT
+    });
+
+    app.log.info({
+      event: 'api_started',
+      host: config.HOST,
+      port: config.PORT,
+      realtime: true,
+      walletCurrency: 'CHIPS',
+      realMoneyEnabled: false
+    });
+  } catch (error) {
+    await shutdown('STARTUP_FAILURE');
+    throw error;
+  }
 }
 
 main().catch((error: unknown) => {
