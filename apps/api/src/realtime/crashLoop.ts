@@ -91,6 +91,25 @@ export interface CrashCashoutResult {
   alreadySettled: boolean;
 }
 
+export function toPublicCrashBetEntries(
+  rows: ReadonlyArray<{
+    betMinor: number;
+    cashoutCents: number | null;
+    payoutMinor: number;
+    status: string;
+  }>
+): CrashPublicState['activeBets'] {
+  return rows.map((bet, index) => {
+    const item: CrashPublicState['activeBets'][number] = {
+      username: 'Gracz ' + String(index + 1).padStart(2, '0'),
+      betMinor: bet.betMinor
+    };
+    if (bet.cashoutCents !== null) item.cashedOutAt = toPublicMultiplier(bet.cashoutCents);
+    if (bet.status === 'CASHED_OUT') item.payoutMinor = bet.payoutMinor;
+    return item;
+  });
+}
+
 interface CrashStateEmitter {
   to(room: string): {
     emit(event: 'crash:state', payload: CrashPublicState): unknown;
@@ -339,17 +358,8 @@ export class CrashGameLoop {
       countdownMs,
       committedHash: round.commitmentHash,
       publicSalt: round.publicSalt,
-      // Never publish account usernames in the global game room. Stable ordering
-      // gives each row a round-local display label without exposing identity.
-      activeBets: activeBets.map((bet, index) => {
-        const item: CrashPublicState['activeBets'][number] = {
-          username: 'Gracz ' + String(index + 1).padStart(2, '0'),
-          betMinor: bet.betMinor
-        };
-        if (bet.cashoutCents !== null) item.cashedOutAt = toPublicMultiplier(bet.cashoutCents);
-        if (bet.status === 'CASHED_OUT') item.payoutMinor = bet.payoutMinor;
-        return item;
-      }),
+      // Never publish account usernames in the global game room.
+      activeBets: toPublicCrashBetEntries(activeBets),
       history
     };
 
