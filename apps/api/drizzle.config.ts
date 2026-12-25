@@ -1,16 +1,23 @@
 import 'dotenv/config';
 import { defineConfig } from 'drizzle-kit';
 
-const databaseUrl = process.env.DATABASE_URL;
+const isProduction = process.env.NODE_ENV === 'production';
+const databaseUrl =
+  process.env.DATABASE_URL ??
+  (isProduction
+    ? undefined
+    : 'postgresql://neuro:neuro_dev_password@localhost:5432/neuro_synapse');
+
 if (!databaseUrl) {
-  throw new Error('DATABASE_URL is required for Drizzle Kit.');
+  throw new Error('DATABASE_URL is required in production.');
 }
 
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
   dialect: 'postgresql',
-  dbCredentials: { url: databaseUrl },
   strict: true,
-  verbose: true
+  dbCredentials: {
+    url: databaseUrl
+  }
 });
