@@ -115,5 +115,10 @@ describe('live crash provably-fair commitment', () => {
   it('rejects non-canonical seed and salt encodings', () => {
     expect(() => computeLiveCrashCommitmentHash('seed', publicSalt)).toThrow(TypeError);
     expect(() => computeLiveCrashCommitmentHash(serverSeed, 'salt')).toThrow(TypeError);
+    expect(() => computeLiveCrashCommitmentHash(
+      serverSeed,
+      publicSalt,
+      'SYNAPSE_CRASH_LIVE_V2'
+    )).toThrow(TypeError);
   });
 });
