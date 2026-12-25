@@ -51,7 +51,6 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
     }
 
     const input = parsed.data;
-    const now = new Date();
 
     const updateResult = await db.transaction(async (tx) => {
       const revokedSessionIds: string[] = [];
@@ -90,6 +89,7 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
         throw new ApiError(404, 'PLAYER_CONTROLS_NOT_FOUND', 'Nie znaleziono ustawień ochrony gracza.');
       }
 
+      const now = new Date();
       let dailyLossLimitMinor = current.dailyLossLimitMinor;
       let requestedDailyLossLimitMinor = current.requestedDailyLossLimitMinor;
       let limitIncreaseAvailableAt = current.limitIncreaseAvailableAt;
