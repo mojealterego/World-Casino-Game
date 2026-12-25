@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import {
   getMaxSlotStakeForAge,
@@ -6,6 +5,8 @@ import {
 } from '@neuro/shared';
 import { sha256Hex } from '@neuro/game-engine';
 import { ApiError } from '../core/errors.ts';
+import { createRequestHash } from '../core/request-hash.ts';
+import { calculateVirtualSettlement } from '../core/settlement.ts';
 import { config } from '../config.ts';
 import { db } from '../db/client.ts';
 import {
@@ -68,35 +69,6 @@ export type GameResponse = {
   result: Record<string, unknown>;
 };
 
-function stableJson(value: unknown): string {
-  if (value === null) return 'null';
-  if (typeof value === 'string') return JSON.stringify(value);
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
-
-  if (Array.isArray(value)) {
-    return '[' + value.map((entry) => stableJson(entry)).join(',') + ']';
-  }
-
-  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    return '{' + keys.map((key) => {
-      const entry = record[key];
-      if (entry === undefined) {
-        throw new ApiError(400, 'INVALID_REQUEST_BODY', 'Żądanie zawiera nieobsługiwane wartości.');
-      }
-      return JSON.stringify(key) + ':' + stableJson(entry);
-    }).join(',') + '}';
-  }
-
-  throw new ApiError(400, 'INVALID_REQUEST_BODY', 'Żądanie zawiera nieobsługiwane wartości.');
-}
-
-function hashRequest(operation: string, request: unknown): string {
-  return createHash('sha256').update(operation + ':' + stableJson(request), 'utf8').digest('hex');
-}
-
 function completedAge(birthDate: string, now: Date): number {
   const birth = new Date(birthDate + 'T00:00:00.000Z');
   if (Number.isNaN(birth.getTime()) || birth.getTime() > now.getTime()) {
@@ -136,7 +108,7 @@ function assertSafeAmount(value: number, field: string): void {
  * the round or not at all.
  */
 export async function executeGameRound(input: GameRequest): Promise<GameResponse> {
-  const requestHash = hashRequest(input.operation, input.request);
+  const requestHash = createRequestHash(input.operation, input.request);
   const now = new Date();
   const metricDate = now.toISOString().slice(0, 10);
 
@@ -288,10 +260,6 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       .limit(1);
 
     const lossSoFar = dailyMetric?.lossMinor ?? 0;
-    const dailyRemaining = Math.max(0, Math.min(
-      effectiveDailyLossLimit,
-      config.compliancePolicy.defaultDailyLossLimitMinor
-    ) - lossSoFar);
 
     const serverSeed = decryptServerSeed(activeSeed.serverSeedCiphertext);
     if (sha256Hex(serverSeed) !== activeSeed.serverSeedHash) {
@@ -306,40 +274,22 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       nonce
     });
 
-    assertSafeAmount(execution.betMinor, 'betMinor');
-    assertSafeAmount(execution.payoutMinor, 'payoutMinor');
-    if (execution.betMinor < 1) {
-      throw new ApiError(500, 'INVALID_ENGINE_AMOUNT', 'Stawka musi być dodatnią liczbą całkowitą.');
-    }
-
     const policyStakeLimit = getMaxSlotStakeForAge(config.compliancePolicy, ageYears);
-    if (execution.betMinor > policyStakeLimit) {
-      throw new ApiError(400, 'STAKE_LIMIT_EXCEEDED', 'Łączna stawka przekracza limit konta.');
-    }
-    if (execution.betMinor > dailyRemaining) {
-      throw new ApiError(403, 'DAILY_LOSS_LIMIT', 'Stawka przekracza pozostały dzienny limit ochronny.');
-    }
-    if (wallet.balanceMinor < execution.betMinor) {
-      throw new ApiError(409, 'INSUFFICIENT_VIRTUAL_CHIPS', 'Niewystarczające saldo NeuroChips.');
-    }
-
-    const netDeltaMinor = execution.payoutMinor - execution.betMinor;
-    if (!Number.isSafeInteger(netDeltaMinor)) {
-      throw new ApiError(500, 'INVALID_ENGINE_AMOUNT', 'Wynik przekracza bezpieczny zakres rozliczenia.');
-    }
-    const balanceAfterStake = wallet.balanceMinor - execution.betMinor;
-    const balanceAfterRound = balanceAfterStake + execution.payoutMinor;
-    if (!Number.isSafeInteger(balanceAfterRound) || balanceAfterRound < 0) {
-      throw new ApiError(500, 'INVALID_WALLET_BALANCE', 'Silnik wygenerował nieprawidłowe saldo.');
-    }
-
-    const lossDelta = Math.max(0, -netDeltaMinor);
-    if (lossSoFar + lossDelta > Math.min(
-      effectiveDailyLossLimit,
-      config.compliancePolicy.defaultDailyLossLimitMinor
-    )) {
-      throw new ApiError(403, 'DAILY_LOSS_LIMIT', 'Runda przekroczyłaby dzienny limit ochronny.');
-    }
+    const settlement = calculateVirtualSettlement({
+      balanceMinor: wallet.balanceMinor,
+      betMinor: execution.betMinor,
+      payoutMinor: execution.payoutMinor,
+      maxStakeMinor: policyStakeLimit,
+      dailyLossUsedMinor: lossSoFar,
+      playerDailyLossLimitMinor: effectiveDailyLossLimit,
+      productDailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor
+    });
+    const {
+      netDeltaMinor,
+      balanceAfterStakeMinor: balanceAfterStake,
+      balanceAfterRoundMinor: balanceAfterRound,
+      lossDeltaMinor: lossDelta
+    } = settlement;
 
     const [round] = await tx
       .insert(gameRounds)
