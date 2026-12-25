@@ -22,6 +22,25 @@ describe('Quantum Roulette configuration', () => {
     expect(QUANTUM_ROULETTE_DECLARED_RTP_PCT).toBe(97.3);
   });
 
+  it('derives 97.3% RTP from the configured Synapse draw weights', () => {
+    const expectedSynapseCount =
+      0.10 * 1 + 0.25 * 2 + 0.30 * 3 + 0.25 * 4 + 0.10 * 5;
+    const expectedSynapseMultiplier =
+      0.54 * 50 + 0.28 * 100 + 0.09 * 200 + 0.07 * 300 + 0.02 * 500;
+    const expectedStraightGrossMultiplier =
+      ((37 - expectedSynapseCount) * 30 +
+        expectedSynapseCount * expectedSynapseMultiplier) /
+      37;
+
+    expect(expectedSynapseCount).toBe(3);
+    expect(expectedSynapseMultiplier).toBe(104);
+    expect(expectedStraightGrossMultiplier).toBe(36);
+    expect((expectedStraightGrossMultiplier / 37) * 100).toBeCloseTo(
+      QUANTUM_ROULETTE_THEORETICAL_RTP_PCT,
+      12,
+    );
+  });
+
   it('uses the canonical red pocket set and prevents runtime mutation', () => {
     expect(RED_NUMBERS.size).toBe(18);
     expect([...RED_NUMBERS]).toEqual([
@@ -152,16 +171,29 @@ describe('Quantum Roulette bet settlement', () => {
     expect(result.settlements[0]?.payoutMinor).toBe(3_000);
   });
 
-  it('returns zero for losing bets and does not pay even/odd on zero', () => {
-    const result = spinQuantumRoulette(SERVER_SEED, CLIENT_SEED, 0, [
+  it('keeps green zero out of even-money, low/high and dozen bets', () => {
+    const result = spinQuantumRoulette(SERVER_SEED, CLIENT_SEED, 23, [
+      { kind: 'RED', amountMinor: 100 },
+      { kind: 'BLACK', amountMinor: 100 },
       { kind: 'EVEN', amountMinor: 100 },
       { kind: 'ODD', amountMinor: 100 },
-      { kind: 'BLACK', amountMinor: 100 },
+      { kind: 'LOW', amountMinor: 100 },
+      { kind: 'HIGH', amountMinor: 100 },
+      { kind: 'DOZEN_1', amountMinor: 100 },
+      { kind: 'DOZEN_2', amountMinor: 100 },
+      { kind: 'DOZEN_3', amountMinor: 100 },
+      { kind: 'STRAIGHT', number: 0, amountMinor: 100 },
     ]);
 
-    expect(result.pocket).toBe(7);
-    expect(result.settlements.map((settlement) => settlement.won)).toEqual([false, true, false]);
-    expect(result.settlements.map((settlement) => settlement.multiplierApplied)).toEqual([0, 2, 0]);
+    expect(result.pocket).toBe(0);
+    expect(result.color).toBe('GREEN');
+    expect(result.settlements.map((settlement) => settlement.won)).toEqual([
+      false, false, false, false, false, false, false, false, false, true,
+    ]);
+    expect(result.settlements.map((settlement) => settlement.multiplierApplied)).toEqual([
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 30,
+    ]);
+    expect(result.totalPayoutMinor).toBe(3_000);
   });
 
   it('snapshots input bets so later caller mutations cannot alter a result', () => {
