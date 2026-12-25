@@ -529,6 +529,8 @@ export class CrashGameLoop {
         throw new ApiError(409, 'CRASH_PAYOUT_RANGE_EXCEEDED', 'Saldo nie pozwala bezpiecznie obsłużyć maksymalnej wypłaty Crash.');
       }
 
+      const betId = randomUUID();
+
       await tx.update(wallets)
         .set({ balanceMinor: settlement.balanceAfterRoundMinor, updatedAt: now })
         .where(eq(wallets.userId, input.userId));
@@ -537,6 +539,7 @@ export class CrashGameLoop {
         userId: input.userId,
         roundId: null,
         entryType: 'CRASH_BET',
+        referenceId: 'CRASH_BET:' + betId,
         amountMinor: -input.betMinor,
         balanceAfterMinor: settlement.balanceAfterRoundMinor
       });
@@ -568,6 +571,7 @@ export class CrashGameLoop {
         .where(eq(playerControls.userId, input.userId));
 
       const [bet] = await tx.insert(crashBets).values({
+        id: betId,
         roundId: round.id,
         userId: input.userId,
         idempotencyKey: input.idempotencyKey,
@@ -728,6 +732,7 @@ export class CrashGameLoop {
         userId: input.userId,
         roundId: null,
         entryType: 'CRASH_PAYOUT',
+        referenceId: 'CRASH_BET:' + bet.id,
         amountMinor: payoutMinor,
         balanceAfterMinor: balanceAfter
       });
