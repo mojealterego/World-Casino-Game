@@ -68,15 +68,28 @@ export type GameResponse = {
 };
 
 function stableJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
+  if (value === null) return 'null';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
+
   if (Array.isArray(value)) {
     return '[' + value.map((entry) => stableJson(entry)).join(',') + ']';
   }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return '{' + keys.map((key) => JSON.stringify(key) + ':' + stableJson(record[key])).join(',') + '}';
+
+  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return '{' + keys.map((key) => {
+      const entry = record[key];
+      if (entry === undefined) {
+        throw new ApiError(400, 'INVALID_REQUEST_BODY', 'Żądanie zawiera nieobsługiwane wartości.');
+      }
+      return JSON.stringify(key) + ':' + stableJson(entry);
+    }).join(',') + '}';
+  }
+
+  throw new ApiError(400, 'INVALID_REQUEST_BODY', 'Żądanie zawiera nieobsługiwane wartości.');
 }
 
 function hashRequest(operation: string, request: unknown): string {
@@ -163,6 +176,18 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       return existing.response as GameResponse;
     }
 
+    // Lock order is user -> auth session -> player controls -> wallet -> seed.
+    // Login and protection updates use the same order to avoid row-lock deadlocks.
+    const [user] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, input.userId))
+      .for('update')
+      .limit(1);
+    if (!user || user.disabledAt) {
+      throw new ApiError(403, 'ACCOUNT_UNAVAILABLE', 'Konto jest niedostępne.');
+    }
+
     const [session] = await tx
       .select()
       .from(authSessions)
@@ -176,16 +201,6 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
     if (!session || session.endedAt || session.expiresAt.getTime() <= now.getTime()) {
       throw new ApiError(401, 'SESSION_EXPIRED', 'Sesja wygasła lub została unieważniona.');
     }
-
-    const [user] = await tx
-      .select()
-      .from(users)
-      .where(eq(users.id, input.userId))
-      .limit(1);
-    if (!user || user.disabledAt) {
-      throw new ApiError(403, 'ACCOUNT_UNAVAILABLE', 'Konto jest niedostępne.');
-    }
-
     const ageYears = completedAge(user.birthDate, now);
     if (!isAgeEligible(config.compliancePolicy, ageYears)) {
       throw new ApiError(403, 'AGE_RESTRICTED', 'Konto nie spełnia minimalnego wymogu wieku.');
