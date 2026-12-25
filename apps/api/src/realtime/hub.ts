@@ -39,12 +39,13 @@ type SocketData = {
   connectedAt: number;
 };
 
-const ALLOWED_GAMES = new Set([
-  'neuro-cascade',
-  'synapse-crash',
-  'quantum-roulette',
-  'neural-cases'
-]);
+const GAME_ROOM_BY_TYPE: Readonly<Record<string, string>> = Object.freeze({
+  NEURO_CASCADE: 'neuro-cascade',
+  SYNAPSE_CRASH: 'synapse-crash',
+  QUANTUM_ROULETTE: 'quantum-roulette',
+  NEURAL_CASES: 'neural-cases'
+});
+const ALLOWED_GAMES: ReadonlySet<string> = new Set(Object.values(GAME_ROOM_BY_TYPE));
 
 async function allowRealtimeEvent(userId: string, event: string): Promise<boolean> {
   const minuteBucket = Math.floor(Date.now() / 60_000);
@@ -237,7 +238,7 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
           ack({ ok: false, code: 'RATE_LIMITED' });
           return;
         }
-        await socket.join('game:' + game);
+        await socket.join('user:' + socket.data.userId + ':game:' + game);
         ack({ ok: true });
       } catch {
         ack({ ok: false, code: 'SUBSCRIPTION_FAILED' });
@@ -299,7 +300,16 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
             throw new Error('UnsupportedOutboxEvent');
           }
 
-          io.to('user:' + message.userId).emit('game:result', {
+          const payloadGameType = message.payload.gameType;
+          const roomSlug =
+            typeof payloadGameType === 'string'
+              ? GAME_ROOM_BY_TYPE[payloadGameType]
+              : undefined;
+          if (!roomSlug) {
+            throw new Error('UnsupportedGameResultType');
+          }
+
+          io.to('user:' + message.userId + ':game:' + roomSlug).emit('game:result', {
             eventId: message.id,
             result: message.payload,
             delivery: 'at-least-once'
