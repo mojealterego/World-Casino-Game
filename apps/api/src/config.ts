@@ -1,16 +1,17 @@
 import { resolve } from 'node:path';
 import { config as loadDotenv } from 'dotenv';
+import { getCompliancePolicy } from '@neuro/shared';
 import { z } from 'zod';
 
 loadDotenv({ path: resolve(process.cwd(), '.env') });
 loadDotenv({ path: resolve(process.cwd(), '../../.env') });
-import { getCompliancePolicy } from '@neuro/shared';
 
 const EnvironmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().trim().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
   DATABASE_URL: z.string().url(),
+  DATABASE_SSL: z.enum(['true', 'false']).default('false'),
   REDIS_URL: z.string().url(),
   JWT_SECRET: z.string().min(32),
   SEED_ENCRYPTION_KEY: z.string().min(1),
@@ -46,6 +47,9 @@ if (parsed.data.JWT_SECRET.startsWith('CHANGE_ME_')) {
 }
 
 if (parsed.data.NODE_ENV === 'production') {
+  if (parsed.data.DATABASE_SSL !== 'true') {
+    throw new Error('Production PostgreSQL connections must use verified TLS (DATABASE_SSL=true).');
+  }
   if (parsed.data.JWT_SECRET.length < 48) {
     throw new Error('Production JWT_SECRET must contain at least 48 characters.');
   }
@@ -79,6 +83,7 @@ if (policy.realMoneyEnabled) {
 
 export const config = Object.freeze({
   ...parsed.data,
+  databaseSsl: parsed.data.DATABASE_SSL === 'true',
   seedEncryptionKey,
   corsOrigins: Object.freeze(corsOrigins),
   compliancePolicy: policy,
