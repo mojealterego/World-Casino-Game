@@ -26,6 +26,8 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
       requestedDailyLossLimitMinor: controls.requestedDailyLossLimitMinor,
       limitIncreaseAvailableAt: controls.limitIncreaseAvailableAt,
       sessionLimitMinutes: controls.sessionLimitMinutes,
+      requestedSessionLimitMinutes: controls.requestedSessionLimitMinutes,
+      sessionLimitIncreaseAvailableAt: controls.sessionLimitIncreaseAvailableAt,
       selfExcludedUntil: controls.selfExcludedUntil
     });
   });
@@ -113,23 +115,43 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
         }
       }
 
-      const sessionLimitMinutes = input.sessionLimitMinutes ?? current.sessionLimitMinutes;
+      let sessionLimitMinutes = current.sessionLimitMinutes;
+      let requestedSessionLimitMinutes = current.requestedSessionLimitMinutes;
+      let sessionLimitIncreaseAvailableAt = current.sessionLimitIncreaseAvailableAt;
+
       if (input.sessionLimitMinutes !== undefined) {
-        for (const session of activeSessions) {
+        if (input.sessionLimitMinutes < current.sessionLimitMinutes) {
+          // A lower time limit takes effect immediately and can shorten tokens.
+          sessionLimitMinutes = input.sessionLimitMinutes;
+          requestedSessionLimitMinutes = null;
+          sessionLimitIncreaseAvailableAt = null;
+
           const requestedExpiry = new Date(
             current.playSessionStartedAt.getTime() + sessionLimitMinutes * 60_000
           );
-          const expiresAt = new Date(Math.min(session.expiresAt.getTime(), requestedExpiry.getTime()));
-          if (expiresAt.getTime() <= now.getTime()) {
-            await tx.update(authSessions)
-              .set({ endedAt: now })
-              .where(eq(authSessions.id, session.id));
-            revokedSessionIds.push(session.id);
-          } else {
-            await tx.update(authSessions)
-              .set({ expiresAt })
-              .where(eq(authSessions.id, session.id));
+          for (const session of activeSessions) {
+            const expiresAt = new Date(Math.min(session.expiresAt.getTime(), requestedExpiry.getTime()));
+            if (expiresAt.getTime() <= now.getTime()) {
+              await tx.update(authSessions)
+                .set({ endedAt: now })
+                .where(eq(authSessions.id, session.id));
+              revokedSessionIds.push(session.id);
+            } else {
+              await tx.update(authSessions)
+                .set({ expiresAt })
+                .where(eq(authSessions.id, session.id));
+            }
           }
+        } else if (input.sessionLimitMinutes > current.sessionLimitMinutes) {
+          // An increase is delayed. Current JWT expiries are never extended.
+          requestedSessionLimitMinutes = input.sessionLimitMinutes;
+          sessionLimitIncreaseAvailableAt = new Date(
+            now.getTime() + config.compliancePolicy.limitIncreaseCooldownHours * 60 * 60_000
+          );
+        } else {
+          // Re-sending the current value cancels a pending increase.
+          requestedSessionLimitMinutes = null;
+          sessionLimitIncreaseAvailableAt = null;
         }
       }
 
@@ -155,6 +177,8 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
           requestedDailyLossLimitMinor,
           limitIncreaseAvailableAt,
           sessionLimitMinutes,
+          requestedSessionLimitMinutes,
+          sessionLimitIncreaseAvailableAt,
           selfExcludedUntil,
           updatedAt: now
         })
