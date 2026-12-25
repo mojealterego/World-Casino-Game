@@ -196,19 +196,7 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
     }
   });
 
-  try {
-    await revocationSubscriber.subscribe(SESSION_REVOCATION_CHANNEL);
-  } catch (error) {
-    io.disconnectSockets(true);
-    io.engine.close();
-    await Promise.allSettled([
-      pubClient.quit(),
-      subClient.quit(),
-      revocationSubscriber.quit()
-    ]);
-    throw error;
-  }
-
+  // Attach the handler before SUBSCRIBE to avoid a lost-message window.
   revocationSubscriber.on('message', (channel, rawMessage) => {
     if (channel !== SESSION_REVOCATION_CHANNEL || rawMessage.length > 16_384) return;
     try {
@@ -232,6 +220,19 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
       // Ignore malformed internal pub/sub payloads; request-time validation remains authoritative.
     }
   });
+
+  try {
+    await revocationSubscriber.subscribe(SESSION_REVOCATION_CHANNEL);
+  } catch (error) {
+    io.disconnectSockets(true);
+    io.engine.close();
+    await Promise.allSettled([
+      pubClient.quit(),
+      subClient.quit(),
+      revocationSubscriber.quit()
+    ]);
+    throw error;
+  }
 
   io.on('connection', (socket) => {
     socket.join('user:' + socket.data.userId);
