@@ -115,6 +115,14 @@ describe('spinNeuroCascade', () => {
 
     expect(result.tumbles).toBe(result.steps.length);
     expect(result.tumbles).toBeLessThanOrEqual(CASCADE_MAX_TUMBLES);
+    expect(result.tumbleLimitReached).toBe(
+      result.tumbles === CASCADE_MAX_TUMBLES &&
+      result.unresolvedWinningSymbols.length > 0,
+    );
+
+    for (const symbol of result.unresolvedWinningSymbols) {
+      expect(result.finalGrid.filter((cell) => cell.symbol === symbol).length).toBeGreaterThanOrEqual(8);
+    }
 
     for (const [stepOffset, step] of result.steps.entries()) {
       expect(step.stepIndex).toBe(stepOffset + 1);
