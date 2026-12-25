@@ -69,7 +69,17 @@ const socket = io(API_URL, {
 });
 ```
 
-Live Crash state is broadcast only to authenticated sockets subscribed to the public `synapse-crash` room:
+Subscribe to the public Crash room:
+
+```ts
+socket.emit('game:subscribe', 'synapse-crash', (ack) => {
+  if (!ack.ok) {
+    // Handle ack.code.
+  }
+});
+```
+
+Live Crash state is broadcast to authenticated sockets subscribed to that room:
 
 ```ts
 socket.on('crash:state', (state) => {
@@ -82,23 +92,13 @@ Place live bets and request manual cashout through HTTP, never through Socket.IO
 For `game:result`, the client must first persist the event in its local store and deduplicate by `eventId`, then acknowledge:
 
 ```ts
-socket.emit('game:subscribe', 'neuro-cascade', (ack) => {
-  if (!ack.ok) {
-    // Handle ack.code.
-  }
-});
-```
-
-For `game:result`, the client must first persist the event in its local store and deduplicate by `eventId`, then acknowledge:
-
-```ts
 socket.on('game:result', async (event, acknowledge) => {
   await persistGameEventOnce(event.eventId, event.result);
   acknowledge({ eventId: event.eventId, persisted: true });
 });
 ```
 
-The transactional outbox retries unacknowledged events. Delivery is at-least-once, not exactly-once; clients must make persistence idempotent. A duplicate event has the same `eventId`. Game results are emitted only to the authenticated user's subscribed game room. The Socket.IO channel is for result/presence delivery, not for wager placement or settlement.
+The transactional outbox retries unacknowledged events. Delivery is at-least-once, not exactly-once; clients must make persistence idempotent. A duplicate event has the same `eventId`. Game results are emitted only to the authenticated user's subscribed session-specific game room. Socket.IO is used for read-only live state and result delivery; wager placement and settlement are authenticated or capability-authorized HTTP commands.
 
 ## Database lifecycle
 
