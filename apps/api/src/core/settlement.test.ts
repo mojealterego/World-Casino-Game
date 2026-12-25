@@ -93,7 +93,7 @@ describe('virtual wallet settlement', () => {
     })).toThrowError(expect.objectContaining({ code: 'INVALID_WALLET_BALANCE' }));
   });
 
-  it('rejects overflow in cumulative daily loss', () => {
+  it('rejects a wager after the daily loss budget has been exhausted', () => {
     expect(() => calculateVirtualSettlement({
       ...DEFAULT_INPUT,
       dailyLossUsedMinor: Number.MAX_SAFE_INTEGER,
@@ -101,6 +101,6 @@ describe('virtual wallet settlement', () => {
       productDailyLossLimitMinor: Number.MAX_SAFE_INTEGER,
       payoutMinor: 0,
       betMinor: 1
-    })).toThrow(ApiError);
+    })).toThrowError(expect.objectContaining({ code: 'DAILY_LOSS_LIMIT' }));
   });
 });
