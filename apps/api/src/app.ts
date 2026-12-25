@@ -29,6 +29,7 @@ export async function buildApp(): Promise<FastifyInstance> {
           'req.headers.cookie',
           'req.body.password',
           'req.body.token',
+          'req.body.cashoutToken',
           'req.body.serverSeed',
           'req.headers.x-metrics-token',
           'res.headers.set-cookie'
