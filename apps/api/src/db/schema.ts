@@ -102,6 +102,7 @@ export const ledgerEntries = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
     roundId: uuid('round_id').references(() => gameRounds.id, { onDelete: 'restrict' }),
     entryType: varchar('entry_type', { length: 32 }).notNull(),
+    referenceId: varchar('reference_id', { length: 128 }),
     amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
     balanceAfterMinor: bigint('balance_after_minor', { mode: 'number' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
@@ -109,6 +110,9 @@ export const ledgerEntries = pgTable(
   (table) => [
     index('ledger_entries_user_created_idx').on(table.userId, table.createdAt),
     index('ledger_entries_round_idx').on(table.roundId),
+    uniqueIndex('ledger_entries_reference_type_unique')
+      .on(table.referenceId, table.entryType)
+      .where(sql`"reference_id" IS NOT NULL`),
     check('ledger_entries_balance_non_negative', sql.raw('"balance_after_minor" >= 0'))
   ]
 );
