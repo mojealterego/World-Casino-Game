@@ -57,9 +57,19 @@ const ALLOWED_GAMES: ReadonlySet<string> = new Set(Object.values(GAME_ROOM_BY_TY
 async function allowRealtimeEvent(userId: string, event: string): Promise<boolean> {
   const minuteBucket = Math.floor(Date.now() / 60_000);
   const key = 'neuro:rt-limit:' + userId + ':' + event + ':' + minuteBucket;
-  const count = await redis.incr(key);
-  if (count === 1) await redis.expire(key, 70);
-  return count <= 60;
+  const result: unknown = await redis.eval(
+    "local count = redis.call('INCR', KEYS[1]); " +
+      "if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; " +
+      "return count;",
+    1,
+    key,
+    '70'
+  );
+
+  if (typeof result !== 'number' || !Number.isSafeInteger(result)) {
+    throw new Error('RealtimeRateLimitUnavailable');
+  }
+  return result <= 60;
 }
 
 async function isActiveSocketSession(
