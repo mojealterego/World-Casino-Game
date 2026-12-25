@@ -70,9 +70,7 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
 
       const activeSessions = await tx
         .select({
-          id: authSessions.id,
-          createdAt: authSessions.createdAt,
-          expiresAt: authSessions.expiresAt
+          id: authSessions.id
         })
         .from(authSessions)
         .where(and(
@@ -126,21 +124,13 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
           requestedSessionLimitMinutes = null;
           sessionLimitIncreaseAvailableAt = null;
 
-          const requestedExpiry = new Date(
-            current.playSessionStartedAt.getTime() + sessionLimitMinutes * 60_000
-          );
+          // Force a new token so Socket.IO expiry timers and JWT expiry match
+          // the shortened persistent play-session deadline.
           for (const session of activeSessions) {
-            const expiresAt = new Date(Math.min(session.expiresAt.getTime(), requestedExpiry.getTime()));
-            if (expiresAt.getTime() <= now.getTime()) {
-              await tx.update(authSessions)
-                .set({ endedAt: now })
-                .where(eq(authSessions.id, session.id));
-              revokedSessionIds.push(session.id);
-            } else {
-              await tx.update(authSessions)
-                .set({ expiresAt })
-                .where(eq(authSessions.id, session.id));
-            }
+            await tx.update(authSessions)
+              .set({ endedAt: now })
+              .where(eq(authSessions.id, session.id));
+            revokedSessionIds.push(session.id);
           }
         } else if (input.sessionLimitMinutes > current.sessionLimitMinutes) {
           // An increase is delayed. Current JWT expiries are never extended.
@@ -190,6 +180,8 @@ export async function registerPlayerControlRoutes(app: FastifyInstance): Promise
           requestedDailyLossLimitMinor,
           limitIncreaseAvailableAt,
           sessionLimitMinutes,
+          requestedSessionLimitMinutes,
+          sessionLimitIncreaseAvailableAt,
           selfExcludedUntil
         },
         revokedSessionIds
