@@ -108,6 +108,10 @@ export interface CascadeSpinResult {
   readonly finalGrid: readonly CascadeCell[];
   readonly steps: readonly CascadeStep[];
   readonly tumbles: number;
+  /** True when a winning grid remains after the 25th refill and is not scored. */
+  readonly tumbleLimitReached: boolean;
+  /** Winning symbols left unresolved by the hard tumble cap; never included in the payout. */
+  readonly unresolvedWinningSymbols: readonly CascadeSymbol[];
   readonly baseMultiplier: number;
   readonly orbMultiplierSum: number;
   readonly appliedMultiplier: number;
@@ -349,6 +353,16 @@ export function spinNeuroCascade(
     });
   }
 
+  const finalSymbolCounts = new Int32Array(CASCADE_SYMBOLS.length);
+  for (const cell of grid) {
+    finalSymbolCounts[cell.symbolIndex] = (finalSymbolCounts[cell.symbolIndex] ?? 0) + 1;
+  }
+  const unresolvedWinningSymbols = CASCADE_SYMBOLS.slice(0, -1).filter(
+    (_symbol, symbolIndex) => (finalSymbolCounts[symbolIndex] ?? 0) >= 8,
+  );
+  const tumbleLimitReached =
+    steps.length === CASCADE_MAX_TUMBLES && unresolvedWinningSymbols.length > 0;
+
   const baseMultiplier = baseMultiplierHundredths / 100;
   const orbMultiplierSum =
     baseMultiplier > 0
@@ -381,6 +395,8 @@ export function spinNeuroCascade(
     finalGrid: cloneGrid(grid),
     steps,
     tumbles: steps.length,
+    tumbleLimitReached,
+    unresolvedWinningSymbols,
     baseMultiplier,
     orbMultiplierSum,
     appliedMultiplier,
