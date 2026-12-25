@@ -254,6 +254,7 @@ export const crashRounds = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     roundNumber: bigint('round_number', { mode: 'number' }).notNull(),
+    protocolVersion: varchar('protocol_version', { length: 64 }).notNull().default('SYNAPSE_CRASH_LIVE_V1'),
     phase: varchar('phase', { length: 12 }).notNull(),
     serverSeedCiphertext: text('server_seed_ciphertext').notNull(),
     commitmentHash: varchar('commitment_hash', { length: 64 }).notNull(),
