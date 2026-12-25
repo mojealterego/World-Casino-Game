@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
+  isAgeEligible,
   LoginSchema,
   RegisterSchema
 } from '@neuro/shared';
@@ -51,8 +52,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const input = parsed.data;
     const now = new Date();
-    if (calculateCompletedAge(input.birthDate, now) < config.compliancePolicy.minAgeYears) {
-      throw new ApiError(403, 'AGE_RESTRICTED', 'Rejestracja wymaga ukończonych 18 lat.');
+    const age = calculateCompletedAge(input.birthDate, now);
+    if (!isAgeEligible(config.compliancePolicy, age)) {
+      throw new ApiError(403, 'AGE_RESTRICTED', 'Rejestracja nie spełnia minimalnego wymogu wieku dla wybranej jurysdykcji.');
     }
 
     const passwordHash = await hashPassword(input.password);
