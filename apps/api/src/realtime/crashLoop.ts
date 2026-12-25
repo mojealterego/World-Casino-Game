@@ -130,7 +130,10 @@ export function normalizeCrashMultiplierCents(value: number, field = 'multiplier
 }
 
 export function getCrashMultiplierCents(elapsedMs: number): number {
-  return Math.max(100, Math.floor(multiplierAtElapsedMs(Math.max(0, elapsedMs)) * 100 + 1e-8));
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
+    throw new RangeError('elapsedMs must be a finite non-negative number.');
+  }
+  return Math.max(100, Math.floor(multiplierAtElapsedMs(elapsedMs) * 100 + 1e-8));
 }
 
 function assertSafeBalance(value: number): void {
@@ -374,11 +377,37 @@ export class CrashGameLoop {
         throw new ApiError(403, 'SELF_EXCLUDED', 'Konto jest objęte samowykluczeniem.');
       }
 
+      let sessionLimitMinutes = controls.sessionLimitMinutes;
+      let requestedSessionLimitMinutes = controls.requestedSessionLimitMinutes;
+      let sessionLimitIncreaseAvailableAt = controls.sessionLimitIncreaseAvailableAt;
+      if (
+        requestedSessionLimitMinutes !== null &&
+        sessionLimitIncreaseAvailableAt !== null &&
+        sessionLimitIncreaseAvailableAt.getTime() <= now.getTime()
+      ) {
+        sessionLimitMinutes = requestedSessionLimitMinutes;
+        requestedSessionLimitMinutes = null;
+        sessionLimitIncreaseAvailableAt = null;
+      }
+
+      let dailyLossLimitMinor = controls.dailyLossLimitMinor;
+      let requestedDailyLossLimitMinor = controls.requestedDailyLossLimitMinor;
+      let limitIncreaseAvailableAt = controls.limitIncreaseAvailableAt;
+      if (
+        requestedDailyLossLimitMinor !== null &&
+        limitIncreaseAvailableAt !== null &&
+        limitIncreaseAvailableAt.getTime() <= now.getTime()
+      ) {
+        dailyLossLimitMinor = requestedDailyLossLimitMinor;
+        requestedDailyLossLimitMinor = null;
+        limitIncreaseAvailableAt = null;
+      }
+
       const playSession = resolvePlaySession({
         startedAt: controls.playSessionStartedAt,
         lastActivityAt: controls.lastActivityAt,
         now,
-        limitMinutes: controls.sessionLimitMinutes
+        limitMinutes: sessionLimitMinutes
       });
       if (playSession.expired) {
         throw new ApiError(403, 'SESSION_LIMIT_REACHED', 'Osiągnięto limit czasu gry. Przerwa jest wymagana.');
@@ -450,7 +479,7 @@ export class CrashGameLoop {
         payoutMinor: 0,
         maxStakeMinor: getMaxSlotStakeForAge(config.compliancePolicy, age),
         dailyLossUsedMinor: dailyMetric?.lossMinor ?? 0,
-        playerDailyLossLimitMinor: controls.dailyLossLimitMinor,
+        playerDailyLossLimitMinor: dailyLossLimitMinor,
         productDailyLossLimitMinor: config.compliancePolicy.defaultDailyLossLimitMinor
       });
 
@@ -487,6 +516,12 @@ export class CrashGameLoop {
 
       await tx.update(playerControls)
         .set({
+          dailyLossLimitMinor,
+          requestedDailyLossLimitMinor,
+          limitIncreaseAvailableAt,
+          sessionLimitMinutes,
+          requestedSessionLimitMinutes,
+          sessionLimitIncreaseAvailableAt,
           playSessionStartedAt: playSession.startedAt,
           lastActivityAt: now,
           updatedAt: now
