@@ -1,0 +1,152 @@
+import type { FastifyInstance } from 'fastify';
+import { and, eq, isNull } from 'drizzle-orm';
+import { UpdateLimitsSchema } from '@neuro/shared';
+import { ApiError } from '../core/errors.ts';
+import { config } from '../config.ts';
+import { db } from '../db/client.ts';
+import { authSessions, playerControls } from '../db/schema.ts';
+
+export async function registerPlayerControlRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/v1/player-controls', {
+    preHandler: app.authenticate
+  }, async (request, reply) => {
+    const [controls] = await db
+      .select()
+      .from(playerControls)
+      .where(eq(playerControls.userId, request.user.sub))
+      .limit(1);
+
+    if (!controls) {
+      throw new ApiError(404, 'PLAYER_CONTROLS_NOT_FOUND', 'Nie znaleziono ustawień ochrony gracza.');
+    }
+
+    return reply.send({
+      dailyLossLimitMinor: controls.dailyLossLimitMinor,
+      requestedDailyLossLimitMinor: controls.requestedDailyLossLimitMinor,
+      limitIncreaseAvailableAt: controls.limitIncreaseAvailableAt,
+      sessionLimitMinutes: controls.sessionLimitMinutes,
+      selfExcludedUntil: controls.selfExcludedUntil
+    });
+  });
+
+  app.patch('/v1/player-controls', {
+    preHandler: app.authenticate,
+    config: { rateLimit: { max: 5, timeWindow: '1 hour' } }
+  }, async (request, reply) => {
+    const parsed = UpdateLimitsSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Ustawienia ochrony gracza są nieprawidłowe.',
+          issues: parsed.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message
+          }))
+        }
+      });
+    }
+
+    const input = parsed.data;
+    const now = new Date();
+
+    const updatedControls = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(playerControls)
+        .where(eq(playerControls.userId, request.user.sub))
+        .for('update')
+        .limit(1);
+
+      if (!current) {
+        throw new ApiError(404, 'PLAYER_CONTROLS_NOT_FOUND', 'Nie znaleziono ustawień ochrony gracza.');
+      }
+
+      let dailyLossLimitMinor = current.dailyLossLimitMinor;
+      let requestedDailyLossLimitMinor = current.requestedDailyLossLimitMinor;
+      let limitIncreaseAvailableAt = current.limitIncreaseAvailableAt;
+
+      if (input.dailyLossLimitMinor !== undefined) {
+        if (input.dailyLossLimitMinor > config.compliancePolicy.defaultDailyLossLimitMinor) {
+          throw new ApiError(400, 'LIMIT_ABOVE_POLICY', 'Limit przekracza maksymalny limit tej konfiguracji.');
+        }
+        if (input.dailyLossLimitMinor < current.dailyLossLimitMinor) {
+          dailyLossLimitMinor = input.dailyLossLimitMinor;
+          requestedDailyLossLimitMinor = null;
+          limitIncreaseAvailableAt = null;
+        } else if (input.dailyLossLimitMinor > current.dailyLossLimitMinor) {
+          requestedDailyLossLimitMinor = input.dailyLossLimitMinor;
+          limitIncreaseAvailableAt = new Date(
+            now.getTime() + config.compliancePolicy.limitIncreaseCooldownHours * 60 * 60_000
+          );
+        } else {
+          requestedDailyLossLimitMinor = null;
+          limitIncreaseAvailableAt = null;
+        }
+      }
+
+      const sessionLimitMinutes = input.sessionLimitMinutes ?? current.sessionLimitMinutes;
+      if (input.sessionLimitMinutes !== undefined) {
+        const sessions = await tx
+          .select({
+            id: authSessions.id,
+            createdAt: authSessions.createdAt,
+            expiresAt: authSessions.expiresAt
+          })
+          .from(authSessions)
+          .where(and(
+            eq(authSessions.userId, request.user.sub),
+            isNull(authSessions.endedAt)
+          ))
+          .for('update');
+
+        for (const session of sessions) {
+          const requestedExpiry = new Date(
+            session.createdAt.getTime() + sessionLimitMinutes * 60_000
+          );
+          const expiresAt = new Date(Math.min(session.expiresAt.getTime(), requestedExpiry.getTime()));
+          if (expiresAt.getTime() <= now.getTime()) {
+            await tx.update(authSessions)
+              .set({ endedAt: now })
+              .where(eq(authSessions.id, session.id));
+          } else {
+            await tx.update(authSessions)
+              .set({ expiresAt })
+              .where(eq(authSessions.id, session.id));
+          }
+        }
+      }
+
+      let selfExcludedUntil = current.selfExcludedUntil;
+      if (input.selfExcludeMinutes !== undefined) {
+        const requestedEnd = new Date(now.getTime() + input.selfExcludeMinutes * 60_000);
+        if (!selfExcludedUntil || requestedEnd.getTime() > selfExcludedUntil.getTime()) {
+          selfExcludedUntil = requestedEnd;
+        }
+      }
+
+      await tx
+        .update(playerControls)
+        .set({
+          dailyLossLimitMinor,
+          requestedDailyLossLimitMinor,
+          limitIncreaseAvailableAt,
+          sessionLimitMinutes,
+          selfExcludedUntil,
+          updatedAt: now
+        })
+        .where(eq(playerControls.userId, request.user.sub));
+
+      return {
+        dailyLossLimitMinor,
+        requestedDailyLossLimitMinor,
+        limitIncreaseAvailableAt,
+        sessionLimitMinutes,
+        selfExcludedUntil
+      };
+    });
+
+    request.log.info({ event: 'player_controls_updated', userId: request.user.sub });
+    return reply.send(updatedControls);
+  });
+}
