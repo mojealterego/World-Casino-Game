@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../core/errors.ts';
 import {
+  computeLiveCrashCommitmentHash,
   getCrashMultiplierCents,
   normalizeCrashMultiplierCents,
   resolveCrashCashoutCents
@@ -92,5 +93,27 @@ describe('live crash cashout arbitration', () => {
       currentMultiplierCents: 183,
       crashPointCents: 150
     })).toThrowError(expect.objectContaining({ code: 'CRASH_AUTO_CASHOUT_NOT_READY' }));
+  });
+});
+
+describe('live crash provably-fair commitment', () => {
+  const serverSeed = 'a'.repeat(64);
+  const publicSalt = 'b'.repeat(32);
+
+  it('commits to the protocol version, server seed and public salt', () => {
+    const expected = computeLiveCrashCommitmentHash(serverSeed, publicSalt);
+    expect(expected).toMatch(/^[0-9a-f]{64}$/);
+    expect(computeLiveCrashCommitmentHash(serverSeed, publicSalt)).toBe(expected);
+  });
+
+  it('changes the commitment when either seed or public salt changes', () => {
+    const original = computeLiveCrashCommitmentHash(serverSeed, publicSalt);
+    expect(computeLiveCrashCommitmentHash('c'.repeat(64), publicSalt)).not.toBe(original);
+    expect(computeLiveCrashCommitmentHash(serverSeed, 'd'.repeat(32))).not.toBe(original);
+  });
+
+  it('rejects non-canonical seed and salt encodings', () => {
+    expect(() => computeLiveCrashCommitmentHash('seed', publicSalt)).toThrow(TypeError);
+    expect(() => computeLiveCrashCommitmentHash(serverSeed, 'salt')).toThrow(TypeError);
   });
 });
