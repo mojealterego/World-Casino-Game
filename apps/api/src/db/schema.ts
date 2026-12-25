@@ -136,9 +136,18 @@ export const playerControls = pgTable(
   {
     userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
     dailyLossLimitMinor: bigint('daily_loss_limit_minor', { mode: 'number' }).notNull(),
+    requestedDailyLossLimitMinor: bigint('requested_daily_loss_limit_minor', { mode: 'number' }),
+    limitIncreaseAvailableAt: timestamp('limit_increase_available_at', { withTimezone: true }),
+    sessionLimitMinutes: integer('session_limit_minutes').notNull().default(240),
+    sessionStartedAt: timestamp('session_started_at', { withTimezone: true }).notNull().defaultNow(),
     selfExcludedUntil: timestamp('self_excluded_until', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
-  }
+  },
+  () => [
+    check('player_controls_daily_loss_positive', sql.raw('"daily_loss_limit_minor" > 0')),
+    check('player_controls_session_limit_valid', sql.raw('"session_limit_minutes" BETWEEN 15 AND 240')),
+    check('player_controls_requested_loss_positive', sql.raw('"requested_daily_loss_limit_minor" IS NULL OR "requested_daily_loss_limit_minor" > 0'))
+  ]
 );
 
 export const playerDailyMetrics = pgTable(
