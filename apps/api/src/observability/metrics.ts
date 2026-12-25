@@ -174,7 +174,19 @@ export class ApiMetrics {
 
 export const apiMetrics = new ApiMetrics();
 export const eventLoopHistogram = monitorEventLoopDelay({ resolution: 20 });
-eventLoopHistogram.enable();
+let eventLoopMonitoringEnabled = false;
+
+export function startEventLoopMonitoring(): void {
+  if (eventLoopMonitoringEnabled) return;
+  eventLoopHistogram.enable();
+  eventLoopMonitoringEnabled = true;
+}
+
+export function stopEventLoopMonitoring(): void {
+  if (!eventLoopMonitoringEnabled) return;
+  eventLoopHistogram.disable();
+  eventLoopMonitoringEnabled = false;
+}
 
 export function getRuntimeMetrics(input: {
   postgresPool: { total: number; idle: number; waiting: number };
