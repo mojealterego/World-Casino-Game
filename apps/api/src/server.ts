@@ -79,11 +79,13 @@ async function main(): Promise<void> {
   });
 
   try {
-    await connectRedis();
+    // Mark resources for cleanup before connecting: a failed connection can
+    // still leave a partially initialized client or pool behind.
     redisInitialized = true;
+    await connectRedis();
 
-    await pool.query('SELECT 1');
     databaseInitialized = true;
+    await pool.query('SELECT 1');
 
     startEventLoopMonitoring();
     metricsStarted = true;
