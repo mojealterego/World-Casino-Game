@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import {
   getMaxSlotStakeForAge,
   isAgeEligible
@@ -169,7 +169,7 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       .where(and(
         eq(authSessions.id, input.sessionId),
         eq(authSessions.userId, input.userId),
-        eq(authSessions.endedAt, null as never)
+        isNull(authSessions.endedAt)
       ))
       .for('update')
       .limit(1);
