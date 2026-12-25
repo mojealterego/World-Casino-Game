@@ -46,7 +46,11 @@ The application loads `.env` from `apps/api` first and then the repository root,
 | POST | `/v1/fairness/client-seed` | Rotate client/server seed session and reveal the prior seed |
 | POST | `/v1/games/neuro-cascade/spin` | Server-resolved Neuro-Cascade round |
 | POST | `/v1/games/quantum-roulette/spin` | Server-resolved Quantum Roulette round |
-| POST | `/v1/games/synapse-crash/auto-bet` | Crash round with server-resolved automatic cash-out only |
+| POST | `/v1/games/synapse-crash/auto-bet` | Single server-resolved automatic Crash round |
+| GET | `/v1/games/synapse-crash/live` | Current shared live Crash round and public state |
+| GET | `/v1/games/synapse-crash/history` | Latest 50 Crash bets for the authenticated player |
+| POST | `/v1/games/synapse-crash/live/bet` | Place and reserve a stake in the current shared round |
+| POST | `/v1/games/synapse-crash/live/cashout` | Settle one live Crash bet using its scoped cashout token |
 | POST | `/v1/games/neural-cases/open` | Server-resolved case opening and inventory award |
 | GET | `/v1/games/history` | Latest 50 game rounds |
 | GET | `/v1/inventory` | Latest 100 inventory items |
@@ -65,7 +69,17 @@ const socket = io(API_URL, {
 });
 ```
 
-Subscribe to one of the game rooms:
+Live Crash state is broadcast only to authenticated sockets subscribed to the public `synapse-crash` room:
+
+```ts
+socket.on('crash:state', (state) => {
+  // Render the server-authoritative phase, multiplier and public commitment.
+});
+```
+
+Place live bets and request manual cashout through HTTP, never through Socket.IO. The bet response contains a short-lived `cashoutToken` scoped to that single `betId`. Store it securely with the bet locally. The token can settle only that bet and remains valid if the gameplay session expires or is revoked; it does not authorize account access or new wagers. The server redacts it from request logs. Auto-cashout is processed by the server coordinator and does not depend on the client staying connected.
+
+For `game:result`, the client must first persist the event in its local store and deduplicate by `eventId`, then acknowledge:
 
 ```ts
 socket.emit('game:subscribe', 'neuro-cascade', (ack) => {
@@ -110,7 +124,7 @@ The API unit tests cover seed encryption, password hashing, deterministic reques
 
 ## Known scope limits
 
-- Synapse Crash exposes automatic cash-out settlement; a continuous server-driven live crash round lifecycle and manual cash-out arbitration are not implemented yet.
+- Live Synapse Crash now has persisted shared rounds, database-backed coordinator leases, transactional stake debits and payouts, manual and automatic cashout, and a dedicated per-player history endpoint. Live Crash uses its own global round commitment (SHA-256 commitment followed by the shared engine's HMAC crash-point derivation); it does not consume each player's personal seed-session nonce. The scoped cashout capability is valid for 10 minutes, exceeding the maximum 10,000x round duration. Integration/concurrency tests against PostgreSQL and multi-node Socket.IO are still required.
 - Daily loss accounting currently uses UTC calendar days. Any regulated deployment needs the relevant jurisdiction's authoritative day boundary and rule set.
 - Continuous play time is persisted independently of JWT sessions. Re-login does not reset the clock; it resets only after 15 minutes without a successful game round. The birth date is a self-declared registration attribute in this social-only build, not a verified KYC age assertion.
 - Game history is capped at 50 recent rounds and inventory at 100 items; cursor pagination is not implemented.
