@@ -6,7 +6,7 @@ export const redis = new Redis(config.REDIS_URL, {
   maxRetriesPerRequest: 2,
   enableReadyCheck: true,
   connectTimeout: 5_000,
-  retryStrategy: (attempt) => (attempt <= 3 ? Math.min(attempt * 250, 1_000) : null)
+  retryStrategy: (attempt) => Math.min(attempt * 500, 5_000)
 });
 
 redis.on('error', (error) => {
