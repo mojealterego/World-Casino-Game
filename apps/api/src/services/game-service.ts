@@ -95,12 +95,6 @@ function toJsonRecord(value: Record<string, unknown>): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-function assertSafeAmount(value: number, field: string): void {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new ApiError(500, 'INVALID_ENGINE_AMOUNT', 'Silnik zwrócił nieprawidłowe rozliczenie: ' + field + '.');
-  }
-}
-
 /**
  * Executes a virtual-chip game as one database transaction.
  * The player-controls row serializes each account's wallet, nonce, daily-limit
