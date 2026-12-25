@@ -435,11 +435,12 @@ export class CrashGameLoop {
         throw new ApiError(409, 'CRASH_ROUND_FULL', 'Limit zakładów w tej rundzie został osiągnięty.');
       }
 
+      const metricDate = now.toISOString().slice(0, 10);
       const [dailyMetric] = await tx.select()
         .from(playerDailyMetrics)
         .where(and(
           eq(playerDailyMetrics.userId, input.userId),
-          eq(playerDailyMetrics.metricDate, bet.metricDate)
+          eq(playerDailyMetrics.metricDate, metricDate)
         ))
         .for('update')
         .limit(1);
@@ -687,12 +688,11 @@ export class CrashGameLoop {
         balanceAfterMinor: balanceAfter
       });
 
-      const metricDate = now.toISOString().slice(0, 10);
       const [dailyMetric] = await tx.select()
         .from(playerDailyMetrics)
         .where(and(
           eq(playerDailyMetrics.userId, input.userId),
-          eq(playerDailyMetrics.metricDate, metricDate)
+          eq(playerDailyMetrics.metricDate, bet.metricDate)
         ))
         .for('update')
         .limit(1);
