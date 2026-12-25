@@ -16,6 +16,7 @@ import {
   playerControls,
   playerDailyMetrics,
   playerInventory,
+  realtimeOutbox,
   seedSessions,
   users,
   wallets
@@ -427,6 +428,25 @@ export async function executeGameRound(input: GameRequest): Promise<GameResponse
       walletBalanceMinor: balanceAfterRound,
       result: toJsonRecord(execution.result)
     };
+
+    await tx.insert(realtimeOutbox).values({
+      userId: input.userId,
+      eventType: 'game:result',
+      payload: toJsonRecord({
+        roundId: response.roundId,
+        gameType: response.gameType,
+        protocolVersion: response.protocolVersion,
+        nonce: response.nonce,
+        serverSeedHash: response.serverSeedHash,
+        clientSeed: response.clientSeed,
+        betMinor: response.betMinor,
+        payoutMinor: response.payoutMinor,
+        netDeltaMinor: response.netDeltaMinor,
+        currencyCode: response.currencyCode,
+        walletBalanceMinor: response.walletBalanceMinor,
+        result: response.result
+      })
+    });
 
     await tx
       .update(idempotencyRecords)
