@@ -228,6 +228,76 @@ export const realtimeOutbox = pgTable(
   ]
 );
 
+
+export const crashGameState = pgTable(
+  'crash_game_state',
+  {
+    id: integer('id').primaryKey().default(1),
+    nextRoundNumber: bigint('next_round_number', { mode: 'number' }).notNull().default(1),
+    activeRoundId: uuid('active_round_id'),
+    coordinatorId: varchar('coordinator_id', { length: 36 }),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  () => [
+    check('crash_game_state_singleton', sql.raw('"id" = 1')),
+    check('crash_game_state_round_positive', sql.raw('"next_round_number" > 0'))
+  ]
+);
+
+export const crashRounds = pgTable(
+  'crash_rounds',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    roundNumber: bigint('round_number', { mode: 'number' }).notNull(),
+    phase: varchar('phase', { length: 12 }).notNull(),
+    serverSeedCiphertext: text('server_seed_ciphertext').notNull(),
+    serverSeedHash: varchar('server_seed_hash', { length: 64 }).notNull(),
+    revealedServerSeed: text('revealed_server_seed'),
+    publicSalt: varchar('public_salt', { length: 64 }).notNull(),
+    crashPointCents: integer('crash_point_cents'),
+    phaseStartedAt: timestamp('phase_started_at', { withTimezone: true }).notNull(),
+    crashedAt: timestamp('crashed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex('crash_rounds_number_unique').on(table.roundNumber),
+    index('crash_rounds_phase_created_idx').on(table.phase, table.createdAt),
+    check('crash_rounds_phase_valid', sql.raw("\"phase\" IN ('BETTING', 'FLYING', 'CRASHED')")),
+    check('crash_rounds_number_positive', sql.raw('"round_number" > 0')),
+    check('crash_rounds_point_valid', sql.raw('"crash_point_cents" IS NULL OR "crash_point_cents" BETWEEN 100 AND 1000000'))
+  ]
+);
+
+export const crashBets = pgTable(
+  'crash_bets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    roundId: uuid('round_id').notNull().references(() => crashRounds.id, { onDelete: 'restrict' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+    idempotencyKey: varchar('idempotency_key', { length: 128 }).notNull(),
+    requestHash: varchar('request_hash', { length: 64 }).notNull(),
+    betMinor: bigint('bet_minor', { mode: 'number' }).notNull(),
+    autoCashoutCents: integer('auto_cashout_cents'),
+    cashoutCents: integer('cashout_cents'),
+    payoutMinor: bigint('payout_minor', { mode: 'number' }).notNull().default(0),
+    status: varchar('status', { length: 12 }).notNull().default('PLACED'),
+    placedAt: timestamp('placed_at', { withTimezone: true }).notNull().defaultNow(),
+    settledAt: timestamp('settled_at', { withTimezone: true })
+  },
+  (table) => [
+    uniqueIndex('crash_bets_round_user_unique').on(table.roundId, table.userId),
+    uniqueIndex('crash_bets_user_idempotency_unique').on(table.userId, table.idempotencyKey),
+    index('crash_bets_round_status_idx').on(table.roundId, table.status),
+    index('crash_bets_user_placed_idx').on(table.userId, table.placedAt),
+    check('crash_bets_amount_positive', sql.raw('"bet_minor" > 0')),
+    check('crash_bets_payout_non_negative', sql.raw('"payout_minor" >= 0')),
+    check('crash_bets_status_valid', sql.raw("\"status\" IN ('PLACED', 'CASHED_OUT', 'LOST')")),
+    check('crash_bets_auto_cashout_valid', sql.raw('"auto_cashout_cents" IS NULL OR "auto_cashout_cents" BETWEEN 101 AND 1000000')),
+    check('crash_bets_cashout_valid', sql.raw('"cashout_cents" IS NULL OR "cashout_cents" BETWEEN 100 AND 1000000'))
+  ]
+);
+
 export const schema = {
   users,
   wallets,
@@ -239,5 +309,8 @@ export const schema = {
   authSessions,
   playerDailyMetrics,
   playerInventory,
-  realtimeOutbox
+  realtimeOutbox,
+  crashGameState,
+  crashRounds,
+  crashBets
 };
