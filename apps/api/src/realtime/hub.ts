@@ -245,7 +245,7 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
           ack({ ok: false, code: 'RATE_LIMITED' });
           return;
         }
-        await socket.join('user:' + socket.data.userId + ':game:' + game);
+        await socket.join('session:' + socket.data.sessionId + ':game:' + game);
         ack({ ok: true });
       } catch {
         ack({ ok: false, code: 'SUBSCRIPTION_FAILED' });
@@ -316,15 +316,36 @@ export async function createRealtimeHub(app: FastifyInstance): Promise<RealtimeH
             throw new Error('UnsupportedGameResultType');
           }
 
-          const acknowledgements = await io
-            .to('user:' + message.userId + ':game:' + roomSlug)
-            .timeout(5_000)
-            .emitWithAck('game:result', {
-              eventId: message.id,
-              result: message.payload,
-              delivery: 'at-least-once'
-            });
+          // Route only to sockets whose persisted auth session is still
+          // active. Redis Pub/Sub is an acceleration for revocation, not the
+          // authorization source of truth.
+          const activeSessions = await db
+            .select({ id: authSessions.id })
+            .from(authSessions)
+            .where(and(
+              eq(authSessions.userId, message.userId),
+              isNull(authSessions.endedAt),
+              gt(authSessions.expiresAt, new Date())
+            ));
 
+          const activeAcknowledgements = await Promise.all(
+            activeSessions.map(async (activeSession) => {
+              try {
+                return await io
+                  .to('session:' + activeSession.id + ':game:' + roomSlug)
+                  .timeout(5_000)
+                  .emitWithAck('game:result', {
+                    eventId: message.id,
+                    result: message.payload,
+                    delivery: 'at-least-once'
+                  });
+              } catch {
+                return [];
+              }
+            })
+          );
+
+          const acknowledgements = activeAcknowledgements.flat();
           const durablyStored = acknowledgements.some(
             (ack) => ack.eventId === message.id && ack.persisted === true
           );
