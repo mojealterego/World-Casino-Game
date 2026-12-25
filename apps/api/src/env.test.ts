@@ -25,7 +25,7 @@ describe('API environment configuration', () => {
     expect(result.NODE_ENV).toBe('development');
     expect(result.HOST).toBe('127.0.0.1');
     expect(result.PORT).toBe(4_000);
-    expect(result.DATABASE_URL).toContain('localhost:5432/neuro_synapse');
+    expect(result.DATABASE_URL).toContain('127.0.0.1:5432/neuro_synapse');
     expect(result.REDIS_URL).toContain('127.0.0.1:6379');
     expect(result.seedEncryptionKey).toHaveLength(32);
     expect(result.compliancePolicy.realMoneyEnabled).toBe(false);
