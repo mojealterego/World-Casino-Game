@@ -193,17 +193,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const now = new Date();
-    const [controls] = await db
-      .select({ sessionLimitMinutes: playerControls.sessionLimitMinutes })
-      .from(playerControls)
-      .where(eq(playerControls.userId, account.id))
-      .limit(1);
-    const sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
-    const sessionExpiresAt = new Date(now.getTime() + sessionLimitMinutes * 60_000);
-
     const sessionState = await db.transaction(async (tx) => {
-      // Serialize concurrent login attempts for one account before replacing
-      // the active session, avoiding a partial-unique-index race.
+      // Account lock serializes concurrent login, gameplay and control updates.
       const [lockedUser] = await tx
         .select({ id: users.id })
         .from(users)
@@ -221,6 +212,15 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         ))
         .returning({ id: authSessions.id });
 
+      const [controls] = await tx
+        .select({ sessionLimitMinutes: playerControls.sessionLimitMinutes })
+        .from(playerControls)
+        .where(eq(playerControls.userId, account.id))
+        .for('update')
+        .limit(1);
+      const sessionLimitMinutes = controls?.sessionLimitMinutes ?? 240;
+      const sessionExpiresAt = new Date(now.getTime() + sessionLimitMinutes * 60_000);
+
       const [createdSession] = await tx.insert(authSessions).values({
         userId: account.id,
         expiresAt: sessionExpiresAt
@@ -229,12 +229,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       if (!createdSession) throw new Error('Auth session insert did not return a row.');
       return {
         session: createdSession,
+        sessionExpiresAt,
         revokedSessionIds: revokedSessions.map((row) => row.id)
       };
     });
 
     await publishSessionRevocations(sessionState.revokedSessionIds);
 
+    const sessionExpiresAt = sessionState.sessionExpiresAt;
     const expiresInSeconds = Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1_000);
     const token = app.jwt.sign(
       { sub: account.id, sid: sessionState.session.id },
